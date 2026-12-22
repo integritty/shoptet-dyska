@@ -3,10 +3,19 @@ import { STYLE_ATTR } from "./constants.js";
 // Neutral styling that inherits font and colours from the template (currentColor, inherit). Every colour can be
 // overridden with CSS variables on .dyska-block (--dyska-accent, --dyska-border, --dyska-surface, --dyska-radius).
 // Borders and highlights are semi-transparent so the block works on light and dark templates alike.
+// Item images have fixed sizes (also as width/height attributes), so nothing moves while they load. Their rules use
+// img.class selectors and spell out every box property a template rule for img commonly sets; only width and height of
+// the three item images are !important, because a template img rule (e.g. width/height:auto on an id selector) would
+// push the image out of its fixed slot (the round coin, the 92 px thumbnail box, the 40 px service column).
+// SVG icons get fill and stroke here, not as attributes, so template rules for svg / path cannot fill them.
+// The card lightbox lives in <body>, outside .dyska-block, and has its own rules (.dyska-lightbox); see lightbox.js.
 export const CSS_TEXT = `
 .dyska-block{--dyska-accent:currentColor;--dyska-border:rgba(128,128,128,.45);--dyska-surface:rgba(128,128,128,.12);--dyska-radius:8px;box-sizing:border-box;display:grid;gap:16px;margin:24px 0;font:inherit;color:inherit;text-align:left}
 .dyska-block *,.dyska-block *::before,.dyska-block *::after{box-sizing:border-box}
 .dyska-block[hidden],.dyska-block [hidden]{display:none !important}
+.dyska-block .dyska-heading{display:grid;gap:4px}
+.dyska-block .dyska-block-title{margin:0;font:inherit;font-size:1.3em;font-weight:700;color:inherit}
+.dyska-block .dyska-block-subtitle{margin:0;opacity:.8}
 .dyska-block .dyska-card{border:1px solid var(--dyska-border);border-radius:var(--dyska-radius);padding:16px;display:grid;gap:12px}
 .dyska-block .dyska-title{margin:0;font:inherit;font-size:1.15em;font-weight:700;color:inherit}
 .dyska-block .dyska-hint{margin:0;opacity:.8;font-size:.95em}
@@ -16,12 +25,27 @@ export const CSS_TEXT = `
 .dyska-block .dyska-coin:hover{background:var(--dyska-surface)}
 .dyska-block .dyska-coin[aria-pressed="true"]{border-color:var(--dyska-accent);background:var(--dyska-surface);box-shadow:inset 0 0 0 1px var(--dyska-accent)}
 .dyska-block .dyska-coin[aria-pressed="true"]::before{content:"\\2713\\00a0"}
+.dyska-block .dyska-coin--image{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:8px}
+.dyska-block img.dyska-coin-img{display:block;flex:none;width:58px !important;height:58px !important;min-width:0;max-width:none;min-height:0;max-height:none;margin:0;padding:0;border:0;border-radius:50%;object-fit:cover}
+.dyska-block .dyska-coin--image[aria-pressed="true"]::before{content:none}
+.dyska-block .dyska-coin--image[aria-pressed="true"] .dyska-coin-label::before{content:"\\2713\\00a0"}
+.dyska-block .dyska-coin--image[aria-pressed="true"]::after{content:"\\2665";content:"\\2665" / "";position:absolute;top:4px;right:6px;color:var(--dyska-accent);font-size:.9em;line-height:1}
 .dyska-block .dyska-thanks{margin:0;min-height:1.2em;font-weight:600}
 .dyska-block .dyska-service{display:grid;grid-template-columns:auto 1fr auto;gap:4px 12px;align-items:center;min-height:44px;padding:8px 0;cursor:pointer}
 .dyska-block .dyska-service input{position:static;appearance:auto;-webkit-appearance:checkbox;opacity:1;clip:auto;transform:none;width:20px;height:20px;margin:0;accent-color:var(--dyska-accent)}
 .dyska-block .dyska-service-name{font-weight:600}
 .dyska-block .dyska-service-hint{grid-column:2;opacity:.8;font-size:.9em}
+.dyska-block .dyska-service--image{grid-template-columns:auto 40px 1fr auto}
+.dyska-block .dyska-service--image .dyska-service-hint{grid-column:3}
+.dyska-block img.dyska-service-img{display:block;grid-row:span 2;width:40px !important;height:40px !important;min-width:0;max-width:none;min-height:0;max-height:none;margin:0;padding:0;border:0;border-radius:calc(var(--dyska-radius) / 2);object-fit:cover}
 .dyska-block .dyska-price{white-space:nowrap;font-weight:600}
+.dyska-block .dyska-gift-head{display:grid;grid-template-columns:92px 1fr;gap:12px;align-items:center}
+.dyska-block .dyska-gift-text{display:grid;gap:6px;min-width:0}
+.dyska-block .dyska-thumb{appearance:none;position:relative;display:block;width:92px;height:92px;margin:0;padding:0;overflow:hidden;font:inherit;color:inherit;background:transparent;border:1px solid var(--dyska-border);border-radius:var(--dyska-radius);box-shadow:none;cursor:zoom-in}
+.dyska-block img.dyska-thumb-img{display:block;width:100% !important;height:100% !important;min-width:0;max-width:none;min-height:0;max-height:none;margin:0;padding:0;border:0;object-fit:cover;transition:transform .2s}
+.dyska-block .dyska-thumb:hover img.dyska-thumb-img{transform:scale(1.05)}
+.dyska-block .dyska-thumb-icon{position:absolute;right:4px;bottom:4px;display:block;width:24px;height:24px;padding:4px;border-radius:50%;background:rgba(0,0,0,.6);color:#fff}
+.dyska-block .dyska-thumb-icon,.dyska-block .dyska-thumb-icon *{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
 .dyska-block .dyska-stepper{display:flex;align-items:center;gap:12px}
 .dyska-block .dyska-step{width:44px;height:44px;border:2px solid var(--dyska-border);border-radius:var(--dyska-radius);font-size:1.3em;line-height:1}
 .dyska-block .dyska-step:hover:not([aria-disabled="true"]){background:var(--dyska-surface)}
@@ -37,8 +61,17 @@ export const CSS_TEXT = `
 .dyska-block .dyska-link{padding:4px 0;border:0;text-decoration:underline}
 .dyska-block[data-busy="true"] .dyska-card{opacity:.7}
 .dyska-block :focus-visible{outline:2px solid var(--dyska-accent);outline-offset:2px}
-@media (prefers-reduced-motion:reduce){.dyska-block .dyska-coin{transition:none}}
-@media (max-width:480px){.dyska-block .dyska-card{padding:12px}.dyska-block .dyska-service{grid-template-columns:auto 1fr}.dyska-block .dyska-service .dyska-price{grid-column:2}}
+.dyska-lightbox{position:fixed;top:0;left:0;inset:0;z-index:2147483647;overscroll-behavior:contain;box-sizing:border-box;display:flex;align-items:center;justify-content:center;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:56px 16px 16px;border:0;background:rgba(0,0,0,.8);color:#fff;font:inherit;animation:dyska-fade .15s ease-out}
+.dyska-lightbox:not([open]){display:none !important}
+.dyska-lightbox::backdrop{background:transparent}
+.dyska-lightbox img.dyska-lightbox-img{display:block;width:auto;height:auto;min-width:0;max-width:100%;min-height:0;max-height:100%;margin:0;padding:0;border:0;border-radius:var(--dyska-radius,8px);object-fit:contain;cursor:default}
+.dyska-lightbox .dyska-lightbox-close{appearance:none;position:absolute;top:8px;right:8px;display:flex;align-items:center;justify-content:center;width:44px;height:44px;margin:0;padding:0;font:inherit;line-height:1;color:#fff;text-transform:none;background:rgba(0,0,0,.6);border:2px solid rgba(255,255,255,.8);border-radius:50%;box-shadow:none;cursor:pointer}
+.dyska-lightbox .dyska-lightbox-close:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.dyska-lightbox .dyska-lightbox-close-icon{display:block;flex:none;width:20px;height:20px;margin:0}
+.dyska-lightbox .dyska-lightbox-close-icon,.dyska-lightbox .dyska-lightbox-close-icon *{fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round}
+@keyframes dyska-fade{from{opacity:0}}
+@media (prefers-reduced-motion:reduce){.dyska-block .dyska-coin{transition:none}.dyska-block img.dyska-thumb-img{transition:none}.dyska-block .dyska-thumb:hover img.dyska-thumb-img{transform:none}.dyska-lightbox{animation:none}}
+@media (max-width:480px){.dyska-block .dyska-card{padding:12px}.dyska-block .dyska-service{grid-template-columns:auto 1fr}.dyska-block .dyska-service .dyska-price{grid-column:2}.dyska-block .dyska-service--image{grid-template-columns:auto 40px 1fr}.dyska-block .dyska-service--image .dyska-price{grid-column:3}}
 `;
 
 // Adds the stylesheet once. The style element is created with textContent only.

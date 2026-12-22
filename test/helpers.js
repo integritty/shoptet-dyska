@@ -22,6 +22,24 @@ export const CONFIG = {
   },
 };
 
+// Multishop: the project base currency is CZK, a second store sells in EUR at 24.5 CZK/EUR (2 decimals, half-up).
+// Amounts stay in CZK minor units; the block converts them for the EUR store.
+export const GUID = "0b9a7c2e-4f1d-4c3b-9e8a-1d2c3b4a5f6e";
+export const EUR_RATE = { rate: 24.5, decimals: 2, rounding: "math" };
+export const MULTI_CONFIG = { ...CONFIG, currency: "CZK", baseCurrency: "CZK", currencies: { EUR: EUR_RATE } };
+
+// What Shoptet charges (priceWithVat, EUR) for the CONFIG carriers in that EUR store. Fixed values measured on the live
+// Shoptet SK test store (24.5 CZK/EUR, 2 decimals), not computed, so the tests do not repeat the formula under test.
+export const EUR_CHARGED = {
+  "DYSKA-TIP-1000": 0.41,
+  "DYSKA-TIP-2000": 0.82,
+  "DYSKA-TIP-5000": 2.04,
+  "DYSKA-TIP-10000": 4.08,
+  "DYSKA-PROTECTION": 1.18,
+  "DYSKA-PRIORITY": 3.22,
+  "DYSKA-CARD": 1.63,
+};
+
 // Characters that cannot be typed through the editor tooling safely.
 export const CH = {
   rlo: String.fromCharCode(0x202e),
@@ -53,6 +71,9 @@ function defaultPrice(code) {
 //   failCodes     add of these codes fails; `failMode`: "code500" (resolves {code: 500}), "reject", "silent" (never answers)
 //   removeFails   remove of lines with these codes fails the same way
 //   wrongPrices   {code: unit price} charged instead of the announced one
+//   chargedPrices {code: unit price} table of what Shoptet charges in the page currency (Multishop store in another
+//                 currency, e.g. EUR_CHARGED); codes missing from it are charged as in CONFIG
+//   salesChannelGuid / salesChannelId / currencyInfo  added to the data layer only when given
 export function installShoptet(options) {
   const opts = {
     cart: [],
@@ -64,6 +85,7 @@ export function installShoptet(options) {
     removeFails: [],
     failMode: "code500",
     wrongPrices: {},
+    chargedPrices: {},
     ...options,
   };
   let nextId = 1;
@@ -74,8 +96,11 @@ export function installShoptet(options) {
     pageType: opts.pageType,
     cart: [],
   };
+  for (const key of ["salesChannelGuid", "salesChannelId", "currencyInfo"]) {
+    if (opts[key] !== undefined) shoptetData[key] = opts[key];
+  }
   const calls = [];
-  const priceOf = (code) => opts.wrongPrices[code] ?? defaultPrice(code);
+  const priceOf = (code) => opts.wrongPrices[code] ?? opts.chargedPrices[code] ?? defaultPrice(code);
   const addLine = (code, quantity) => {
     const existing = shoptetData.cart.find((l) => l.code === code);
     if (existing) existing.quantity += quantity;
@@ -196,6 +221,7 @@ export function installFetch(options) {
 
 export function resetDom() {
   document.documentElement.removeAttribute("data-dyska");
+  document.documentElement.removeAttribute("lang");
   document.body.textContent = "";
   document.head.querySelectorAll("style[data-dyska-style]").forEach((n) => n.remove());
   window.sessionStorage.clear();

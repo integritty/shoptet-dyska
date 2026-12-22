@@ -1,4 +1,4 @@
-import { ESHOP_ID_RE } from "./constants.js";
+import { ESHOP_ID_RE, GUID_RE, MAX_DECIMALS } from "./constants.js";
 
 // Reads a key from the Shoptet data layer: getShoptetDataLayer() first, raw dataLayer as a fallback.
 export function readDataLayer(key) {
@@ -32,6 +32,23 @@ export function getCurrency() {
   return typeof value === "string" && value ? value.toUpperCase() : null;
 }
 
+// Multishop: the GUID of the store (sales channel) the page belongs to. Null when the data layer has none (a domain that
+// is not assigned to a channel, a shop without Multishop) or the value is not a GUID.
+export function getSalesChannelGuid() {
+  const value = readDataLayer("salesChannelGuid");
+  return typeof value === "string" && GUID_RE.test(value) ? value : null;
+}
+
+// Currency settings of the current store. Only the number of price decimals is used: `exchangeRate` is relative to the
+// store's own default currency, not to the project base currency, so it cannot convert the backend amounts.
+export function getCurrencyInfo() {
+  const info = readDataLayer("currencyInfo");
+  if (!info || typeof info !== "object") return { priceDecimalPlaces: null };
+  const raw = info.priceDecimalPlaces;
+  const decimals = typeof raw === "string" && /^\d$/.test(raw) ? Number(raw) : raw;
+  return { priceDecimalPlaces: Number.isInteger(decimals) && decimals >= 0 && decimals <= MAX_DECIMALS ? decimals : null };
+}
+
 // Language of the e-shop: the Shoptet data layer first, then <html lang>, otherwise Czech.
 export function getLanguage() {
   const value = readDataLayer("language");
@@ -40,7 +57,8 @@ export function getLanguage() {
   return lang ? lang.toLowerCase().slice(0, 2) : "cs";
 }
 
-// Returns "cart", "step1", "step2", "thankyou" or "other".
+// Returns "cart", "step1", "step2", "thankyou" or "other". The cart is recognised by its path or by pageType "cart"
+// (a Slovak store of a Multishop project also uses /kosik/ with pageType "cart").
 export function detectPage(pathname, pageType) {
   const path = String(pathname || "");
   if (/(?:^|\/)objednavka\/krok-2\/?$/.test(path)) return "step2";

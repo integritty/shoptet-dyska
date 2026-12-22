@@ -1,5 +1,5 @@
 import { API_BASE } from "./api-base.js";
-import { FETCH_TIMEOUT_MS, REF_RE, RETRY_MAX_MS } from "./constants.js";
+import { FETCH_TIMEOUT_MS, REF_RE, RETRY_MAX_MS, SUPPORTED_LANGUAGES } from "./constants.js";
 
 // A non-2xx answer. `retryAfterMs` is the parsed Retry-After header (null when absent or unreadable),
 // `reason` the `reason` field of the JSON error body (e.g. "capacity", "rate_limit"; null when there is none).
@@ -52,8 +52,13 @@ async function request(path, init, options, readJson) {
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
 
-export function getPublicConfig(eshopId, options) {
-  return request(`/api/v1/public/config?eshopId=${encodeURIComponent(eshopId)}`, { method: "GET" }, options, true);
+// `scope` narrows the config to one store of a Multishop project, both parts optional: `channel` (the sales channel
+// GUID) and `language` (sent only for cs/sk; the server answers with the texts in that language).
+export function getPublicConfig(eshopId, scope, options) {
+  const query = new URLSearchParams({ eshopId });
+  if (scope && scope.channel) query.set("channel", scope.channel);
+  if (scope && SUPPORTED_LANGUAGES.includes(scope.language)) query.set("lang", scope.language);
+  return request(`/api/v1/public/config?${query}`, { method: "GET" }, options, true);
 }
 
 // Returns the ref issued (or kept) by the server. A ref the server does not know is replaced by a new one.

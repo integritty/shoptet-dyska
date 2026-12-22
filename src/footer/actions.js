@@ -5,8 +5,8 @@ import { quantityOf } from "./shoptet.js";
 // Cart changes expressed as absolute targets ("this tip", "service on", "n cards"), always computed from the
 // cart as it is when the change runs. Each returns true when the data layer shows the wanted result.
 // The new item goes in before the old one is removed, so a failure leaves the cart as it was.
-export function createActions({ config, ops, knownCodes, cardLimit }) {
-  const { linesWhere, linesOf, removeAll, addChecked, replaceLine, takePriceIssue } = createCartSteps({ config, ops });
+export function createActions({ config, ops, pricing, knownCodes, cardLimit }) {
+  const { linesWhere, linesOf, removeAll, addChecked, replaceLine, takePriceIssue } = createCartSteps({ config, ops, pricing });
 
   async function setTip(code) {
     const lines = linesWhere((line) => line.code.startsWith(TIP_CODE_PREFIX));

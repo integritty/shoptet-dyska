@@ -9,7 +9,7 @@ products, orders, statistics, administration) lives in a separate repository; th
 
 ```
 src/footer/   block sources (flat ES modules, entry: index.js); bundled into dist/scripts.footer.min.js
-assets/       static files copied by the Addon Repository (currently empty, the block needs no images)
+assets/       static files copied by the Addon Repository (currently empty; item images come from the Shoptet CDN, see "Item images")
 test/         vitest + jsdom tests
 build.mjs     esbuild bundle (IIFE, ES2020, minified, no obfuscation)
 package-lock.json   npm lockfile, required by the Shoptet build (see below)
@@ -26,9 +26,11 @@ Source files are `.js` only (the Shoptet linter reads nothing else), comments ar
 | `config.js`, `api.js` | public config and notes requests: timeout, `response.ok`, never throws |
 | `block.js`, `actions.js`, `cart-steps.js`, `cart-ops.js` | serialised cart changes through `shoptet.cartShared`, data layer as the source of truth, price check, rollback |
 | `view.js`, `styles.js`, `dom.js`, `i18n.js` | DOM built with `createElement`/`textContent`, CSS injected as a `<style>` element, CS/SK texts |
+| `image.js`, `lightbox.js` | item image validation (Shoptet CDN only), the modal lightbox of the gift card image |
 | `notes.js` | gift texts: sessionStorage state, debounced and serialised `PUT`/`DELETE` |
 | `checkout.js` | step 2 of the order: writes the gift fragment into `textarea#remark` |
 | `format.js` | price formatting (`Intl.NumberFormat`), text sanitising, `#remark` format shared with the backend |
+| `currency.js` | currency and language gate, conversion of base-currency prices for Multishop stores, price check rule |
 
 ## Development
 
@@ -60,15 +62,18 @@ in both cases (https only); `DYSKA_OUT_FILE` redirects the output (the build tes
 - **Where it runs:** the footer script runs on every page. It acts only on `/kosik/` (block), `/objednavka/krok-2/`
   (remark hook) and the thank-you page (clears the stored gift). `/objednavka/krok-1/` is detected but not used.
 - **Shop identity:** `getShoptetDataLayer('projectId')`; when the data layer does not exist yet at start, it is read again on
-  every Shoptet event (`ShoptetDOMContentLoaded` ...). Currency and language come from the data layer; the block is shown only when
-  the currency matches the one the backend names in `currency` (`CZK`/`EUR`; without it: CZK in a Czech shop, EUR in a Slovak one).
-- **Config:** `GET {API}/api/v1/public/config?eshopId=…`, 8 s timeout (it covers reading the body too). Any failure or
+  every Shoptet event (`ShoptetDOMContentLoaded` ...). Currency, language and the Multishop sales channel come from the data
+  layer; the block is shown only in a `cs`/`sk` store whose currency is the base currency or one the backend sends an exchange
+  rate for (see "Multishop"; an older backend without `baseCurrency`: the one it names in `currency`, without it CZK in a Czech
+  shop, EUR in a Slovak one).
+- **Config:** `GET {API}/api/v1/public/config?eshopId=…&channel=…&lang=…`, 8 s timeout (it covers reading the body too). Any failure or
   `{"active":false}` means the block is simply not shown. Only carriers the backend reports as ready are offered, and their
   codes are not trusted: a code must match `^DYSKA-(TIP-\d{1,7}|PROTECTION|PRIORITY|CARD)$`, a tip needs
   `code === "DYSKA-TIP-" + amount`, services and the card need exactly their own code, codes must be unique; anything else is
   dropped (that item is not offered). Prices are integers in minor units (`priceUnit: "minor"`), formatted with `Intl.NumberFormat`.
-- **Texts:** the block is available in Czech and Slovak only (`i18n.js`; the language comes from the data layer, then `<html lang>`; anything but `sk`
-  gives Czech). Other languages are not supported on purpose: the add-on is sold for CZ and SK shops.
+- **Texts:** the block is available in Czech and Slovak only (`i18n.js`; the language comes from the data layer, then `<html lang>`,
+  otherwise Czech). A store in any other language does not show the block and sends no request (a Multishop project may have
+  e.g. an English store). Other languages are not supported on purpose: the add-on is sold for CZ and SK shops.
 - **Cart:** the cart in the data layer is the single source of truth, nothing is cached. A change calls
   `shoptet.cartShared.addToCart({productCode, amount}, true)` / `removeFromCart({itemId, priceId, amount})` and resolves only
   when the data layer shows the result; a rejected promise or an answer body with `code >= 400` (Shoptet answers HTTP 200 with
@@ -81,7 +86,8 @@ in both cases (https only); `DYSKA_OUT_FILE` redirects the output (the build tes
   the error stays and nothing is retried in a loop. Cart lines of carriers that are no longer offered get a notice with a remove button.
   After an added item the `priceWithVat` in the data layer is compared with the announced price, **only for lines with
   quantity 1** (it is not verified whether `priceWithVat` is a unit price or a line total, see TODO); a difference removes the
-  item again and shows an error. A line with a higher quantity or without `priceWithVat` cannot be checked and is accepted.
+  item again and shows an error. In the base currency the price must match exactly, in another currency (Multishop) within
+  one minor unit of the converted price. A line with a higher quantity or without `priceWithVat` cannot be checked and is accepted.
   After any successful change (even when a later step failed) `shoptet.cart.getCartContent(true)` redraws the cart table (page
   reload if that function does not exist).
 - **Gift text:** one textarea per card, limited to the config `maxLength` in code points (no `maxlength` attribute, which would count
@@ -120,11 +126,156 @@ in both cases (https only); `DYSKA_OUT_FILE` redirects the output (the build tes
   a successful retry uses the ref the server returned. When the cart cannot be read in step 2, text is written only if it is synced and has a ref; otherwise nothing is written. The hook is wrapped at most a few times and does its work once even if a
   foreign script wraps it again.
 
+## Appearance and texts
+
+The merchant can change colours, the corner radius and the texts in the administration of the add-on (tab "Vzhled a texty").
+The backend sends them in the public config as two optional objects with **filled values only** (never `null`); an older
+backend sends none of them and the block then looks exactly as before. Like everything else from the backend, they are
+**validated again** in `config.js` (`normalizeConfig`):
+
+| Field | Rule | Effect |
+| --- | --- | --- |
+| `appearance.accentColor` | `^#[0-9a-fA-F]{6}$` | `--dyska-accent` on the block root (selected coin, checkbox, focus ring); default `currentColor` of the template |
+| `appearance.borderColor` | same | `--dyska-border`; default a neutral semi-transparent grey |
+| `appearance.borderRadius` | integer 0-24 | `--dyska-radius` in px; default 8 |
+| `texts.<key>` | whitelisted key, string, sanitised like a gift text (control/format characters and `[dyska:` removed), non-empty, within the limit, otherwise dropped (not cut) | overrides the default text for the shop language |
+
+Variables are set with `style.setProperty` on the root only for validated values; the text goes through `textContent`
+only. Text keys and limits (code points): `blockTitle` 120, `blockSubtitle` 240, `tipTitle` 120, `tipHint` 300, `tipThanks` 80,
+`servicesTitle` 120, `parcelProtectionName` 80, `parcelProtectionHint` 200, `priorityShippingName` 80,
+`priorityShippingHint` 200, `giftTitle` 120 (the card price is appended in brackets), `giftHint` 300, `giftPlaceholder` 120
+(the placeholder of the dedication field). `blockTitle` / `blockSubtitle` are rendered as a heading (`h2.dyska-block-title`,
+`p.dyska-block-subtitle`) above the cards only when filled. There is one set of texts per shop (the merchant writes in the
+shop language); texts that are not set keep the Czech / Slovak defaults from `i18n.js` (`textsFor(language, overrides)`).
+The administration keeps a copy of the defaults (placeholders and preview) in `apps/admin/src/block-defaults.ts` of the
+backend repository: change both together.
+
+## Item images
+
+Each carrier may carry an optional image, set by the merchant in the administration and uploaded by the backend to the
+Shoptet CDN. **The block loads images only from the Shoptet CDN** (Shoptet guideline: every storefront asset of an add-on
+comes from its CDN); it never loads anything from another host, including the add-on backend.
+
+Contract (public config, all optional; an older backend sends none and the block looks exactly as before, same DOM):
+`carriers.tips[i].image`, `carriers.parcelProtection.image`, `carriers.priorityShipping.image`, `carriers.giftCard.image`
+= `{ "thumb": "<https url>", "full": "<https url>", "width": 800, "height": 600 }`. Validated in `normalizeConfig`
+(`readImage` in `image.js`) and once more right before rendering; anything doubtful drops the **image only**, the item is
+still offered:
+
+- `thumb` and `full` are both required strings of at most 2048 characters (before and after normalisation), without
+  whitespace or any character the text sanitiser removes (`FORBIDDEN_CHAR` in `format.js`: control, format (Cf, e.g.
+  zero-width and bidi characters), private use, line / paragraph separators ...).
+- The string must start with `https://` (any case) and parse with `new URL` without a base. So relative (`/usr/...`,
+  `a.png`) and protocol-relative (`//cdn.myshoptet.com/...`) URLs are refused, and so are the scheme-relative forms the
+  URL parser would otherwise complete to an absolute URL (`https:cdn.myshoptet.com/...`, `https:/cdn...`, `https:\\cdn...`).
+- Host exactly `cdn.myshoptet.com` or `cdn-api.myshoptet.com` (compared after the parser lowercases it). Any other host is
+  refused, including the storefront itself and every other `*.myshoptet.com` host. No user name or password.
+- Port: none other than the default. An explicit `:443` is the default https port; the URL parser drops it, so it is
+  accepted and does not appear in the normalised URL. Any other port (`:8443`, `:80` ...) is refused.
+- Path (the parsed, percent-encoded pathname): exactly `/usr/<shop host>/user/shop/<size>/<file>`, the layout the
+  storefront serves product images from (e.g. `/usr/shop.myshoptet.com/user/shop/detail/12_card.webp`). `<shop host>`
+  is a dotted host name, `<size>` one segment of letters, digits, `_` and `-`, `<file>` one segment that does not start
+  with a dot. Empty segments, `..` anywhere, and percent-encoded `/`, `\`, `.` or NUL (`%2F`, `%5C`, `%2E`, `%00`) are
+  refused; dot segments (`/../`, `/%2e%2e/`) are resolved by the parser first and the result then no longer matches.
+  Other areas of the CDN (`/prj/...`, `/addons/...`, `/usr/<host>/user/documents/...`) are refused. A query string is
+  kept (cache busting). The normalised URL (`url.href`) is used. `javascript:`, `data:`, `blob:` and `http:` are refused.
+- `width` / `height` (the size of the `full` image) are optional: absent or `null`, or an integer 1-4000; any other value
+  drops the image. They are set as attributes of the lightbox image (the browser's intrinsic size hint); they do not
+  reserve space before the image loads (the lightbox image is sized `auto` within the viewport), which does not matter
+  because the lightbox is a fixed overlay and nothing on the page moves. Other fields are ignored.
+
+Rendering (images are `<img>` built with `createElement`/`setAttribute`, `referrerpolicy="no-referrer"`, `decoding="async"`;
+coin, service and thumbnail images have fixed width/height attributes and CSS sizes, so the block layout does not move
+while they load):
+
+- **Coins:** a 58 px round image above the amount, `alt=""` (decorative; the button is still named by the formatted price),
+  `loading="lazy"`. **Coin images are tied to the base currency:** the image shows a face value in the base currency, so
+  they are shown only when the page currency equals the base currency; in a Multishop store with another currency
+  (converted amounts) the coins are plain text tiles (`offerFor` drops the coin images). The backend attaches its default
+  coin images (10/20/50/100 Kč) only to shops whose base currency is CZK, so a shop with another base currency gets no
+  default coin images at all (only images the merchant uploads). Coins without an image stay text tiles next to coins
+  with images. The selected coin keeps the check mark and gets a small decorative heart badge.
+- **Services:** a 40 px image (`alt=""`, lazy) before the name, in every currency.
+- **Gift card:** a 92 x 92 thumbnail (`object-fit: cover`, `--dyska-radius`) in front of the card title and hint, as a
+  button "Zvětšit náhled kartičky" / "Zväčšiť náhľad kartičky" with a magnifier icon (SVG built with `createElementNS`,
+  `aria-hidden`). It opens a lightbox with the `full` image: a `<dialog>` opened with `showModal()` where the browser has
+  it, otherwise the same element with `role="dialog" aria-modal="true"` (fixed, `z-index: 2147483647`). The dialog is
+  named by the card title (`aria-label`) and the image has `alt=""`, so the name is read once (the image is the only
+  content and carries no other information). Closed by the close button ("Zavřít" / "Zavrieť", an SVG cross), Esc and a
+  click outside the image; a press that starts on the image and is released on the backdrop (a drag) does not close.
+  A late native `close` event (browsers fire it asynchronously) does not close a lightbox that was opened again meanwhile.
+  Focus moves to the close button on open and stays inside while open. On close it returns to the thumbnail; when the
+  thumbnail is no longer in the document or not rendered, it goes to the block heading (merchant title) or the block
+  itself, which get `tabindex="-1"` only for that focus (removed on blur). The page scroll is locked on `<html>`
+  (`overflow: hidden`, plus the scrollbar width added to `padding-right` when there is a scrollbar) and the lightbox has
+  `overscroll-behavior: contain`; on close each property gets its previous inline value (with priority) back, but only
+  if it still holds the value the block set (a change the template made meanwhile is kept). One lightbox element per
+  block, created on the first open and appended to `<body>`; `destroy()` removes it. The two control labels are not
+  merchant texts (they cannot be overridden through `texts`).
+
+Template overrides: image rules use `img.dyska-...` selectors and set display, size, min/max size, margin, padding, border
+and `object-fit` explicitly. Only `width` and `height` of the coin, service and thumbnail images are `!important` (a
+template `img` rule with an id selector would otherwise push the image out of its fixed slot); nothing else is. Icon
+`fill`/`stroke` are set in the stylesheet (`.dyska-thumb-icon`, `.dyska-lightbox-close-icon` and their children), not as
+SVG attributes, so template `svg` / `path` rules cannot fill them.
+
+Transitions (thumbnail hover, lightbox fade-in) are switched off for `prefers-reduced-motion: reduce`.
+
+## Multishop
+
+A Shoptet Multishop project has one add-on installation and several stores (sales channels), each with its own domain,
+language and currency. The carrier products are priced once, in the project base currency (main price list); Shoptet
+converts them in a store with another currency by the project exchange rate (measured: 10 CZK is charged as
+`priceWithVat: 0.41` EUR at 24.5 CZK/EUR with 2 decimals).
+
+- **Store identity:** `getShoptetDataLayer('salesChannelGuid')` (sent as `channel` only when it is a GUID; it is `null` for a
+  domain not assigned to a channel, then the parameter is left out) and the store language (sent as `lang` only for `cs`/`sk`).
+  The backend answers with the settings of that store, its texts already in that language, or `{"active":false}` when the
+  add-on is off or the block is disabled for that store. `salesChannelId` is not used.
+- **Currency gate:** the block renders when the page currency equals `baseCurrency`, or when `currencies` has a valid entry
+  for it; otherwise (and in any language but `cs`/`sk`) it is not rendered. `currencyInfo.exchangeRate` from the data layer is
+  **not** used: it is relative to the store's own default currency (1 in an EUR-only store), not to the project base currency.
+  Only `currencyInfo.priceDecimalPlaces` is read: when the store states it and it differs from the backend `decimals`, the
+  block is not rendered (it would show another precision than Shoptet charges); when the store does not state it, the
+  backend `decimals` are used.
+- **Display:** amounts stay base-currency minor units everywhere (config, carrier codes `DYSKA-TIP-<minor>`). In another currency
+  they are converted for display by `convertPrice` (`currency.js`): `base / rate`, rounded to `decimals` places by `rounding`
+  (`up` = ceil, `down` = floor, `math` = half-up), then formatted with `Intl.NumberFormat` in the page currency and
+  language (whole amounts without decimals, as in the base currency). No VAT is recalculated: on the Shoptet SK test store
+  (24.5 CZK/EUR, 2 decimals) 10, 20, 50, 100, 29, 79 and 40 CZK were charged as 0.41, 0.82, 2.04, 4.08, 1.18, 3.22 and
+  1.63 EUR, exactly `convertPrice` with `math`.
+- **Collapsed prices:** distinct base amounts may convert to the same amount. In another currency a tip converted to 0 is
+  not offered, and of tips converted to the same amount only the first (smallest) is offered; a service or the gift card
+  converted to 0 is not offered (its section is hidden). When nothing is left, the block is not rendered. A cart line of an
+  item that is not offered gets the usual "no longer offered" notice.
+- **Price check:** exact in the base currency (as before); in another currency `priceWithVat` may differ from the converted price
+  by one minor unit at `decimals` (Shoptet's own rounding may differ). Still only for lines with quantity 1.
+- **Gift texts:** `sessionStorage` and the notes `ref` are per project (`eshopId`); stores live on different domains, so each has
+  its own `sessionStorage` and nothing is shared or mixed between them.
+- **Cart page:** `detectPage` checks the path first (`/objednavka/krok-2/`, `/objednavka/krok-1/`, then `/kosik/`) and only
+  then the data layer `pageType` (`cart`, `thankYou`), so a cart at another path is still recognised by pageType `cart`
+  (the Slovak store cart was verified at `/kosik/` with pageType `cart`).
+- **Older backend:** a config without `baseCurrency`/`currencies` behaves exactly as before (one currency, no conversion).
+- **Release note:** a store in a language other than `cs`/`sk` no longer shows the block (previously it showed the Czech texts).
+
+Contract of `currencies` (validated in `normalizeConfig`; an entry that fails is dropped, so that store simply does not
+show the block):
+
+- key: a three-letter currency code, upper-cased like `baseCurrency` / `currency` (`eur` is read as `EUR`); the base
+  currency itself is ignored, and a code that appears twice after upper-casing (`eur` and `EUR`) is ambiguous and dropped;
+- `rate`: a finite number within 1e-6 to 1e6 (inclusive), base-currency units per 1 unit of that currency;
+- `decimals`: an integer 0-4, the decimal places of that currency (the precision shown and checked);
+- `rounding`: one of `up` (ceil at `decimals`), `down` (floor at `decimals`) or `math` (half-up at `decimals`: a half goes
+  up, 0.125 -> 0.13); a missing or unknown value is treated as `math`.
+
+Without a valid `baseCurrency` (fallback `currency`) the whole map is ignored. The map is kept as a `Map`, so keys like
+`__proto__` can do no harm.
+
 ## Backend contract
 
 | Call | Used for |
 | --- | --- |
-| `GET /api/v1/public/config?eshopId=` | `active`, `priceUnit:"minor"`, `parcelProtection`, `priorityShipping`, `giftCard` (`enabled`, `price`, `maxLength`, `allowMultiple`), `carriers` (`tips[{amount,code}]`, `parcelProtection{code}`, `priorityShipping{code}`, `giftCard{code}`) |
+| `GET /api/v1/public/config?eshopId=&channel=&lang=` (`channel`: sales channel GUID, `lang`: `cs`/`sk`, both optional) | `active`, `priceUnit:"minor"`, `parcelProtection`, `priorityShipping`, `giftCard` (`enabled`, `price`, `maxLength`, `allowMultiple`), `carriers` (`tips[{amount,code,image?}]`, `parcelProtection{code,image?}`, `priorityShipping{code,image?}`, `giftCard{code,image?}`; `image` see "Item images"), optional `appearance` and `texts` (see "Appearance and texts"; `texts` in the language of `lang`), `currency` and `baseCurrency` (the project base currency, all amounts are its minor units), `currencies` (`{"EUR": {"rate": 24.5, "decimals": 2, "rounding": "math"}}`: base units per 1 unit of each other currency, see "Multishop") |
 | `PUT /api/v1/public/notes` `{eshopId, ref?, notes[]}` | store or overwrite the gift texts, returns `{ref}` |
 | `DELETE /api/v1/public/notes` `{eshopId, ref}` | the customer deleted the text or removed the cards |
 
@@ -143,10 +294,15 @@ exercised against a live storefront.
 - [ ] Step 2: `textarea#remark` and `#add-note`, whether `postSuccessfulValidation` is called on every submit path, any `maxlength`/server limit of the remark, the exact `dataLayer.pageType` values (`thankYou`).
 - [ ] Mini cart / side panel and "quick checkout" are not handled (the docs do not confirm they exist as separate DOM).
 - [ ] Step 1 (`/objednavka/krok-1/`) does not show the block; decide whether it should.
-- [ ] Slovak URLs (`/kosik/`, `/objednavka/krok-2/`) and language-prefixed shops (`/sk/kosik/`).
+- [ ] Slovak URLs: the cart of a Slovak Multishop store was verified at `/kosik/` with pageType `cart`; `/objednavka/krok-2/` and language-prefixed shops (`/sk/kosik/`) are not verified.
+- [ ] Multishop: the `rounding` values Shoptet uses for currencies (only `up`, `down`, `math` are known to the block) and whether Shoptet's conversion always stays within one minor unit of `convertPrice`; step 2 and the order remark in a foreign-currency store.
 - [ ] Template matrix (Classic, Step, Techno, Tango, Waltz, Disco, Samba and Designer templates): CSS conflicts, dark templates, mobile layout, keyboard and screen-reader behaviour.
 - [ ] Interaction with discounts, free shipping thresholds, gift-with-order add-ons and coupons (carriers count towards the cart value).
 - [ ] CORS preflight for `PUT`/`DELETE` with `keepalive` when the page is closed (best effort).
 - [ ] Addon Repository: `npm ci && npm run build -- --env production` is what is run (production origin from `--env production`), a `<style>` element injected by script is accepted (CSP), subfolders/flat layout of `src/footer`, no obfuscation, `--env` accepts only `production` or `development` (anything else fails the build; no `--env` means development).
-- [ ] Backend: the public config now carries `currency` (derived from the shop language); texts still are not part of it and exist in Czech and Slovak only.
+- [ ] Item images: that the backend's uploaded images are served from `cdn.myshoptet.com` / `cdn-api.myshoptet.com`
+  under `/usr/<shop host>/user/shop/<size>/<file>` (storefront product images verified on `cdn.myshoptet.com`; the
+  block refuses anything else), the lightbox and the coin tiles on the template matrix (z-index of the
+  fallback path, sticky headers), and native `<dialog>` behaviour (Esc, focus return) in Safari and Firefox.
+- [ ] Backend: the public config now carries `currency` / `baseCurrency`, `currencies`, the optional `appearance` / `texts` customisation, and accepts `channel` / `lang`; the built-in default texts exist in Czech and Slovak only.
 - [ ] The backend fallback for the dedication text only reads a remark that starts with the gift label, so the unmarked fragment is written first. With a marker the fragment follows the customer's text (the `ref` marker is used, so the fallback only matters when the stored note expired). The fallback takes the whole remark as the gift text, including the customer's own lines below the fragment.

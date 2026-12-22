@@ -9,6 +9,52 @@ export const DEFAULT_CARD_CODE = "DYSKA-CARD";
 export const CARRIER_CODE_RE = /^DYSKA-(TIP-\d{1,7}|PROTECTION|PRIORITY|CARD)$/;
 export const TIP_CODE_RE = /^DYSKA-TIP-(\d{1,7})$/;
 
+// Appearance and text customisation from the backend (public config `appearance` / `texts`). Everything is validated
+// again here: a colour goes into a CSS custom property, so only #rrggbb is accepted; text limits mirror the backend.
+export const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+export const RADIUS_MIN = 0;
+export const RADIUS_MAX = 24;
+export const TEXT_LIMITS = {
+  blockTitle: 120,
+  blockSubtitle: 240,
+  tipTitle: 120,
+  tipHint: 300,
+  tipThanks: 80,
+  servicesTitle: 120,
+  parcelProtectionName: 80,
+  parcelProtectionHint: 200,
+  priorityShippingName: 80,
+  priorityShippingHint: 200,
+  giftTitle: 120,
+  giftHint: 300,
+  giftPlaceholder: 120,
+};
+
+// Item images (optional `image` of a carrier in the public config). Shoptet requires every storefront asset of an
+// add-on to come from its CDN, so only https URLs on exactly these hosts, in the shop file area
+// (/usr/<shop host>/user/shop/<size>/<file>), are loaded (see image.js).
+export const IMAGE_HOSTS = ["cdn.myshoptet.com", "cdn-api.myshoptet.com"];
+export const IMAGE_URL_MAX = 2048;
+export const IMAGE_SIZE_MAX = 4000;
+// Rendered sizes in px (fixed, so the layout does not move while an image loads).
+export const COIN_IMAGE_SIZE = 58;
+export const CARD_THUMB_SIZE = 92;
+export const SERVICE_IMAGE_SIZE = 40;
+
+// The block exists in Czech and Slovak only; a store in any other language does not show it (and requests nothing).
+export const SUPPORTED_LANGUAGES = ["cs", "sk"];
+
+// Multishop: one project with several stores (sales channels), each with its own domain, language and currency.
+// Amounts from the backend are always minor units of the project base currency; `currencies` in the public config
+// carries the exchange data of the other currencies (see README, "Multishop").
+export const GUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+export const CURRENCY_RE = /^[A-Z]{3}$/;
+export const ROUNDING_MODES = ["up", "down", "math"];
+export const MAX_DECIMALS = 4;
+// Sanity bounds for an exchange rate (base units per 1 unit of the other currency); anything outside is dropped.
+export const RATE_MIN = 1e-6;
+export const RATE_MAX = 1e6;
+
 export const ROOT_ATTR = "data-dyska";
 export const BLOCK_ATTR = "data-dyska-root";
 export const STYLE_ATTR = "data-dyska-style";

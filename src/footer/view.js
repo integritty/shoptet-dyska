@@ -1,24 +1,56 @@
-import { BLOCK_ATTR, MAX_CARDS } from "./constants.js";
-import { el } from "./dom.js";
+import {
+  BLOCK_ATTR,
+  CARD_THUMB_SIZE,
+  COIN_IMAGE_SIZE,
+  HEX_COLOR_RE,
+  MAX_CARDS,
+  RADIUS_MAX,
+  RADIUS_MIN,
+  SERVICE_IMAGE_SIZE,
+} from "./constants.js";
+import { el, isShown, svg } from "./dom.js";
 import { charCount, cutChars } from "./format.js";
+import { readImage } from "./image.js";
+import { createLightbox } from "./lightbox.js";
 
 // Buttons are never `disabled` (that would drop keyboard focus); they carry aria-disabled and ignore clicks instead.
 const isDisabled = (node) => node.getAttribute("aria-disabled") === "true";
 const setDisabled = (node, value) => node.setAttribute("aria-disabled", value ? "true" : "false");
 
+// Item images are validated again right before they are used, so nothing but the Shoptet CDN can ever be loaded
+// (see readImage). Null when the item has no valid image; such an item is rendered exactly as without images.
+const imageOf = (item) => (item ? readImage(item.image) : null);
+
+// A decorative image (alt=""): the control next to it carries the text. Fixed size, so the layout does not move while it
+// loads; loading, decoding and referrerpolicy are set before src, because an image starts loading once src is set.
+function itemImage(src, size, className) {
+  return el("img", {
+    class: className,
+    alt: "",
+    width: size,
+    height: size,
+    loading: "lazy",
+    decoding: "async",
+    referrerpolicy: "no-referrer",
+    src,
+  });
+}
+
+// A coin with an image shows it above the amount; the button is still named by the amount (the image is decorative).
+function buildCoin(tip, fmt, onClick) {
+  const image = imageOf(tip);
+  const props = { type: "button", class: image ? "dyska-coin dyska-coin--image" : "dyska-coin", "data-code": tip.code, "aria-pressed": "false" };
+  if (!image) return el("button", { ...props, text: fmt(tip.amount), on: { click: onClick } });
+  return el("button", { ...props, on: { click: onClick } }, [
+    itemImage(image.thumb, COIN_IMAGE_SIZE, "dyska-coin-img"),
+    el("span", { class: "dyska-coin-label", text: fmt(tip.amount) }),
+  ]);
+}
+
 function buildTip(config, text, fmt, handlers, ui) {
   const buttons = config.tips.map((tip) =>
-    el("button", {
-      type: "button",
-      class: "dyska-coin",
-      "data-code": tip.code,
-      "aria-pressed": "false",
-      text: fmt(tip.amount),
-      on: {
-        click: () => {
-          if (!ui.busy) handlers.onTip(tip.code);
-        },
-      },
+    buildCoin(tip, fmt, () => {
+      if (!ui.busy) handlers.onTip(tip.code);
     }),
   );
   const titleId = "dyska-tip-title";
@@ -53,8 +85,10 @@ function buildService(key, service, label, hint, fmt, handlers, ui) {
       },
     },
   });
-  const row = el("label", { class: "dyska-service" }, [
+  const image = imageOf(service);
+  const row = el("label", { class: image ? "dyska-service dyska-service--image" : "dyska-service" }, [
     input,
+    image ? itemImage(image.thumb, SERVICE_IMAGE_SIZE, "dyska-service-img") : null,
     el("span", { class: "dyska-service-name", text: label }),
     el("span", { class: "dyska-price", text: fmt(service.price) }),
     el("span", { class: "dyska-service-hint", text: hint }),
@@ -111,10 +145,35 @@ function buildNote(index, total, maxLength, text, handlers) {
   return { wrap, textarea, counter, label };
 }
 
-function buildGift(config, text, fmt, handlers, ui) {
+// Magnifier icon of the card thumbnail, decorative (the button is named by its aria-label). Fill and stroke come from
+// the stylesheet, where template rules for svg cannot override them.
+function zoomIcon() {
+  return svg("svg", { class: "dyska-thumb-icon", viewBox: "0 0 24 24", width: 16, height: 16, "aria-hidden": "true", focusable: "false" }, [
+    svg("circle", { cx: 10.5, cy: 10.5, r: 6 }),
+    svg("path", { d: "M15 15l5 5M10.5 8v5M8 10.5h5" }),
+  ]);
+}
+
+// Card title and hint, with the card thumbnail in front of them when the card has an image. Without an image they stay
+// direct children of the card section, as before images existed.
+const GIFT_TITLE_ID = "dyska-gift-title";
+
+function giftHeading(gift, text, fmt, lightbox) {
+  const title = el("h3", { class: "dyska-title", id: GIFT_TITLE_ID, text: `${text.giftTitle} (${fmt(gift.price)})` });
+  const hint = el("p", { class: "dyska-hint", text: text.giftHint });
+  const image = imageOf(gift);
+  if (!image) return [title, hint];
+  const thumb = el("button", { type: "button", class: "dyska-thumb", "aria-label": text.cardZoom, "aria-haspopup": "dialog" }, [
+    itemImage(image.thumb, CARD_THUMB_SIZE, "dyska-thumb-img"),
+    zoomIcon(),
+  ]);
+  thumb.addEventListener("click", () => lightbox.open(image, thumb));
+  return [el("div", { class: "dyska-gift-head" }, [thumb, el("div", { class: "dyska-gift-text" }, [title, hint])])];
+}
+
+function buildGift(config, text, fmt, handlers, ui, lightbox) {
   const gift = config.giftCard;
   const max = gift.allowMultiple ? MAX_CARDS : 1;
-  const titleId = "dyska-gift-title";
   const count = el("output", { class: "dyska-count", "aria-live": "polite", text: "0" });
   const less = el("button", { type: "button", class: "dyska-step", "aria-label": text.cardLess, text: "\u2212" });
   const more = el("button", { type: "button", class: "dyska-step", "aria-label": text.cardMore, text: "+" });
@@ -129,9 +188,8 @@ function buildGift(config, text, fmt, handlers, ui) {
   less.addEventListener("click", () => request(less, current - 1));
   more.addEventListener("click", () => request(more, current + 1));
   const fields = [];
-  const section = el("section", { class: "dyska-card dyska-gift", "aria-labelledby": titleId }, [
-    el("h3", { class: "dyska-title", id: titleId, text: `${text.giftTitle} (${fmt(gift.price)})` }),
-    el("p", { class: "dyska-hint", text: text.giftHint }),
+  const section = el("section", { class: "dyska-card dyska-gift", "aria-labelledby": GIFT_TITLE_ID }, [
+    ...giftHeading(gift, text, fmt, lightbox),
     el("div", { class: "dyska-stepper", role: "group", "aria-label": text.cardCount }, [less, count, more]),
     notes,
   ]);
@@ -178,21 +236,66 @@ function buildOrphans(text, handlers, ui) {
   return { notice, update: (state) => (notice.hidden = state.orphans === 0) };
 }
 
+// Optional block heading: only the filled parts are rendered (the merchant's title and subtitle, never defaults).
+const BLOCK_TITLE_ID = "dyska-block-title";
+
+function buildHeading(text) {
+  if (!text.blockTitle && !text.blockSubtitle) return null;
+  return el("header", { class: "dyska-heading" }, [
+    text.blockTitle ? el("h2", { class: "dyska-block-title", id: BLOCK_TITLE_ID, text: text.blockTitle }) : null,
+    text.blockSubtitle ? el("p", { class: "dyska-block-subtitle", text: text.blockSubtitle }) : null,
+  ]);
+}
+
+// Sets the CSS custom properties through the CSSOM. Only values that normalizeConfig validated reach this point
+// (#rrggbb colours, an integer radius), and a custom property cannot carry anything else than that text anyway.
+function applyAppearance(root, appearance) {
+  const look = appearance || {};
+  if (HEX_COLOR_RE.test(look.accentColor || "")) root.style.setProperty("--dyska-accent", look.accentColor);
+  if (HEX_COLOR_RE.test(look.borderColor || "")) root.style.setProperty("--dyska-border", look.borderColor);
+  if (Number.isInteger(look.borderRadius) && look.borderRadius >= RADIUS_MIN && look.borderRadius <= RADIUS_MAX) {
+    root.style.setProperty("--dyska-radius", `${look.borderRadius}px`);
+  }
+}
+
+// Where the focus goes when the lightbox closes and its thumbnail is gone or no longer rendered: the block heading when
+// the merchant set one, otherwise the block itself. tabindex="-1" is added only for this and removed again on blur, so
+// the block DOM is otherwise unchanged. Nothing happens when the block itself is not rendered.
+function focusBlock(root) {
+  const target = [root.querySelector(".dyska-block-title"), root].find(isShown);
+  if (!target) return;
+  if (!target.hasAttribute("tabindex")) {
+    target.setAttribute("tabindex", "-1");
+    target.addEventListener("blur", () => target.removeAttribute("tabindex"), { once: true });
+  }
+  target.focus();
+}
+
 // Builds the block with DOM APIs only. `update(state)` reflects the cart; it never changes the cart itself.
+// `destroy()` removes the block and the card lightbox (which lives in <body>, see createLightbox).
 export function createView({ config, text, fmt, handlers }) {
   const error = el("p", { class: "dyska-error", role: "alert", hidden: true });
   const ui = { busy: false };
   const parts = [];
+  const lightbox = createLightbox({
+    label: text.giftTitle,
+    closeLabel: text.close,
+    decorate: (node) => applyAppearance(node, config.appearance),
+    focusFallback: () => focusBlock(root),
+  });
   if (config.tips.length > 0) parts.push(buildTip(config, text, fmt, handlers, ui));
   const services = buildServices(config, text, fmt, handlers, ui);
   if (services) parts.push(services);
-  if (config.giftCard) parts.push(buildGift(config, text, fmt, handlers, ui));
+  if (config.giftCard) parts.push(buildGift(config, text, fmt, handlers, ui, lightbox));
   const orphans = buildOrphans(text, handlers, ui);
+  // The region is named by the visible heading when the merchant filled it in, otherwise by the default label.
+  const nameAttr = text.blockTitle ? { "aria-labelledby": BLOCK_TITLE_ID } : { "aria-label": text.blockLabel };
   const root = el(
     "div",
-    { class: "dyska-block", [BLOCK_ATTR]: "", role: "region", "aria-label": text.blockLabel, hidden: true },
-    [...parts.map((part) => part.section), orphans.notice, error],
+    { class: "dyska-block", [BLOCK_ATTR]: "", role: "region", ...nameAttr, hidden: true },
+    [buildHeading(text), ...parts.map((part) => part.section), orphans.notice, error],
   );
+  applyAppearance(root, config.appearance);
   return {
     root,
     update(state) {
@@ -204,6 +307,13 @@ export function createView({ config, text, fmt, handlers }) {
       orphans.update(state);
       error.textContent = state.error ? (state.error === "price" ? text.priceError : text.error) : "";
       error.hidden = !state.error;
+      // A hidden block hides the thumbnail too: do not leave the page locked behind an open lightbox.
+      if (root.hidden) lightbox.close();
+    },
+    destroy() {
+      // The block goes first, so closing the lightbox does not move the focus back into a removed block.
+      root.remove();
+      lightbox.destroy();
     },
   };
 }

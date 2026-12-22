@@ -44,7 +44,7 @@ describe("mounting", () => {
   it("mounts once into the cart page, fetching the config for the e-shop from the data layer", async () => {
     await boot();
     expect(document.querySelectorAll("[data-dyska-root]")).toHaveLength(1);
-    expect(http.requests[0].url).toBe("https://api.example/api/v1/public/config?eshopId=123456");
+    expect(http.requests[0].url).toBe("https://api.example/api/v1/public/config?eshopId=123456&lang=cs");
     expect(document.querySelector(".cart-content").children[1]).toBe(root());
     expect(document.documentElement.getAttribute("data-dyska")).toBe("mounted");
   });

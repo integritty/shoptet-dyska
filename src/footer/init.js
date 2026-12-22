@@ -1,11 +1,22 @@
 import { createBlock } from "./block.js";
 import { createCartOps } from "./cart-ops.js";
 import { createCheckout } from "./checkout.js";
-import { currencyMatches, loadConfig } from "./config.js";
-import { CART_EVENTS, CONFIG_RETRY_MS, DEFAULT_CARD_CODE, MAX_CARDS, ROOT_ATTR } from "./constants.js";
+import { loadConfig } from "./config.js";
+import { CART_EVENTS, CONFIG_RETRY_MS, DEFAULT_CARD_CODE, MAX_CARDS, ROOT_ATTR, SUPPORTED_LANGUAGES } from "./constants.js";
+import { createPricing, offerFor } from "./currency.js";
 import { sanitizeNote } from "./format.js";
 import { createGiftStore, createNotesSync } from "./notes.js";
-import { detectPage, getCurrency, getEshopId, getLanguage, quantityOf, readCartLines, readDataLayer } from "./shoptet.js";
+import {
+  detectPage,
+  getCurrency,
+  getCurrencyInfo,
+  getEshopId,
+  getLanguage,
+  getSalesChannelGuid,
+  quantityOf,
+  readCartLines,
+  readDataLayer,
+} from "./shoptet.js";
 
 const DEFAULT_MAX_LENGTH = 250;
 
@@ -26,12 +37,17 @@ function cardsInCart(code) {
   return lines ? quantityOf(lines, code) : null;
 }
 
-// Loads the config and builds the block. Returns null (block simply not shown) on any problem.
+// Loads the config of the store (Multishop: sales channel and language) and builds the block. Returns null (block simply
+// not shown) on any problem. A store in another language than cs/sk sends no request at all.
 async function buildBlock(eshopId, store, options) {
-  const config = await loadConfig(eshopId, options.api);
   const language = getLanguage();
-  const currency = getCurrency();
-  if (!config || !currencyMatches(config, currency, language)) return null;
+  if (!SUPPORTED_LANGUAGES.includes(language)) return null;
+  const loaded = await loadConfig(eshopId, { channel: getSalesChannelGuid(), language }, options.api);
+  const page = { currency: getCurrency(), language, decimals: getCurrencyInfo().priceDecimalPlaces };
+  const pricing = loaded && createPricing(loaded, page);
+  // Items whose converted price collapses (0, or a tip equal to a smaller one) are not offered.
+  const config = pricing && offerFor(loaded, pricing);
+  if (!config) return null;
   let block = null;
   const notesSync = createNotesSync({
     eshopId,
@@ -41,7 +57,7 @@ async function buildBlock(eshopId, store, options) {
     apiOptions: options.api,
     onUnavailable: () => block && block.markUnavailable(),
   });
-  block = createBlock({ config, language, currency, ops: options.ops || createCartOps(options.cartOps), store, notesSync });
+  block = createBlock({ config, language, pricing, ops: options.ops || createCartOps(options.cartOps), store, notesSync });
   return { block, notesSync };
 }
 
@@ -125,7 +141,7 @@ export function start(deps) {
       window.removeEventListener("pagehide", onLeave);
       document.removeEventListener("visibilitychange", onVisibility);
       if (app.notesSync) app.notesSync.cancel();
-      if (app.block) app.block.view.root.remove();
+      if (app.block) app.block.view.destroy();
       html.removeAttribute(ROOT_ATTR);
     },
   };

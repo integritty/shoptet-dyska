@@ -10,8 +10,9 @@ function priceTable(config) {
 }
 
 // Building blocks for cart changes on top of `ops`: reading lines, removing, adding with a price check and
-// replacing a line. A change that fails half way is rolled back where possible.
-export function createCartSteps({ config, ops }) {
+// replacing a line. A change that fails half way is rolled back where possible. `pricing.matches(charged, minor)`
+// compares a charged price with an announced one (see createPricing).
+export function createCartSteps({ config, ops, pricing }) {
   const prices = priceTable(config);
   let priceIssue = false;
   const linesWhere = (predicate) => (readCartLines() || []).filter(predicate);
@@ -24,13 +25,14 @@ export function createCartSteps({ config, ops }) {
     return true;
   }
 
-  // The data layer carries `priceWithVat` (major units). It is not verified yet whether that is the unit price or the
-  // line total (README, TODO), so only a line with quantity 1 is checked: there both are the same. A line with a higher
-  // quantity, or without a readable price, cannot be checked and is accepted.
+  // The data layer carries `priceWithVat` (major units of the page currency). It is not verified yet whether that is the
+  // unit price or the line total (README, TODO), so only a line with quantity 1 is checked: there both are the same.
+  // A line with a higher quantity, or without a readable price, cannot be checked and is accepted. The base currency
+  // must match exactly; another currency (Multishop) within one minor unit of the converted price.
   function priceMatches(code) {
     const unit = prices.get(code);
     if (unit === undefined) return true;
-    return linesOf(code).every((line) => line.quantity !== 1 || line.priceWithVat === null || Math.round(line.priceWithVat * 100) === unit);
+    return linesOf(code).every((line) => line.quantity !== 1 || line.priceWithVat === null || pricing.matches(line.priceWithVat, unit));
   }
 
   // Adds an item and checks the price Shoptet charges; a wrong price removes the item again.

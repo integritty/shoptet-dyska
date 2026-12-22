@@ -1,6 +1,5 @@
 import { createActions } from "./actions.js";
 import { CODE_PREFIX, MAX_CARDS, MOUNT_TARGETS, TIP_CODE_PREFIX } from "./constants.js";
-import { formatPrice } from "./format.js";
 import { textsFor } from "./i18n.js";
 import { quantityOf, readCartLines } from "./shoptet.js";
 import { injectStyles } from "./styles.js";
@@ -103,7 +102,8 @@ function createHandlers({ config, actions, enqueue, store, notesSync }) {
 
 // The cart block: owns the view, runs cart changes one after another and keeps the view in line with the cart.
 // The cart in the data layer is the only source of truth; the only state we keep is the gift texts.
-export function createBlock({ config, language, currency, ops: rawOps, store, notesSync }) {
+// `pricing` formats the announced prices in the page currency and checks what Shoptet charges (see createPricing).
+export function createBlock({ config, language, pricing, ops: rawOps, store, notesSync }) {
   const knownCodes = carrierCodes(config);
   const cardLimit = config.giftCard ? (config.giftCard.allowMultiple ? MAX_CARDS : 1) : 0;
   let queue = Promise.resolve();
@@ -117,7 +117,7 @@ export function createBlock({ config, language, currency, ops: rawOps, store, no
   const ops = trackMutations(rawOps, () => {
     mutated = true;
   });
-  const actions = createActions({ config, ops, knownCodes, cardLimit });
+  const actions = createActions({ config, ops, pricing, knownCodes, cardLimit });
   if (config.giftCard) store.setCardInfo(config.giftCard.code, config.giftCard.maxLength);
 
   const fullState = () => ({
@@ -159,7 +159,7 @@ export function createBlock({ config, language, currency, ops: rawOps, store, no
   }
 
   const handlers = createHandlers({ config, actions, enqueue, store, notesSync });
-  const view = createView({ config, text: textsFor(language), fmt: (minor) => formatPrice(minor, currency, language), handlers });
+  const view = createView({ config, text: textsFor(language, config.texts), fmt: pricing.format, handlers });
 
   function sync() {
     if (pending > 0) return;

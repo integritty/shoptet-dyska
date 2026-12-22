@@ -2,21 +2,25 @@
 
 const LOCALES = { cs: "cs-CZ", sk: "sk-SK" };
 
-// Amounts are integers in minor units (10 CZK = 1000, 0.5 EUR = 50). Locale and currency come from the e-shop.
-export function formatPrice(minor, currency, language) {
-  const amount = minor / 100;
-  const whole = minor % 100 === 0;
+// An amount in major units (0.41), shown with `decimals` places, or without decimals when it is whole.
+export function formatAmount(amount, decimals, currency, language) {
+  const digits = Number.isInteger(amount) ? 0 : decimals;
   const locale = LOCALES[language] || LOCALES.cs;
   try {
     return new Intl.NumberFormat(locale, {
       style: "currency",
       currency,
-      minimumFractionDigits: whole ? 0 : 2,
-      maximumFractionDigits: whole ? 0 : 2,
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
     }).format(amount);
   } catch {
-    return `${amount.toFixed(whole ? 0 : 2)} ${currency}`;
+    return `${amount.toFixed(digits)} ${currency}`;
   }
+}
+
+// Amounts are integers in minor units (10 CZK = 1000, 0.5 EUR = 50). Locale and currency come from the e-shop.
+export function formatPrice(minor, currency, language) {
+  return formatAmount(minor / 100, 2, currency, language);
 }
 
 // Mirrors validateGiftText() in the backend (apps/api/src/notes/gift-text.ts), but removes
@@ -25,7 +29,8 @@ export function formatPrice(minor, currency, language) {
 // U+034F (combining grapheme joiner) and every other format character (Cf: bidi, zero-width, invisible operators,
 // interlinear annotation U+FFF9-FFFB, tag characters U+E0000-E007F ...). Allowed exceptions: ZWJ between two emoji
 // and the tag characters of a flag sequence (U+1F3F4, tags U+E0020-E007E, cancel tag U+E007F).
-const FORBIDDEN_CHAR = /[\u034F\p{Cc}\p{Cs}\p{Co}\p{Cf}\p{Zl}\p{Zp}\u180E]/u;
+// Also used by image.js: none of these characters is ever part of a real CDN URL.
+export const FORBIDDEN_CHAR = /[\u034F\p{Cc}\p{Cs}\p{Co}\p{Cf}\p{Zl}\p{Zp}\u180E]/u;
 const EMOJI_BEFORE_JOINER = /[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F]/u;
 const EMOJI_AFTER_JOINER = /\p{Extended_Pictographic}/u;
 const FLAG_TAGS = /^[\u{E0020}-\u{E007E}]+\u{E007F}/u;
@@ -67,6 +72,14 @@ function cutUnits(text, units) {
     out += ch;
   }
   return out;
+}
+
+// A merchant-defined label from the public config: sanitised like a gift text and dropped (null) when it is empty
+// or longer than `max` code points. A value over the limit means a broken or tampered answer, so it is not cut.
+export function cleanLabel(raw, max) {
+  if (typeof raw !== "string" || raw.length > max * 2) return null;
+  const text = sanitizeNote(raw, Number.MAX_SAFE_INTEGER);
+  return text === "" || charCount(text) > max ? null : text;
 }
 
 export function sanitizeNote(raw, maxLength) {

@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { currencyMatches, loadConfig, normalizeConfig } from "../src/footer/config.js";
-import { CONFIG, installFetch } from "./helpers.js";
+import { getPublicConfig } from "../src/footer/api.js";
+import { loadConfig, normalizeConfig } from "../src/footer/config.js";
+import { CONFIG, EUR_RATE, GUID, MULTI_CONFIG, installFetch } from "./helpers.js";
 
 afterEach(() => {
   delete globalThis.fetch;
@@ -120,7 +121,7 @@ describe("normalizeConfig: poisoned carrier codes", () => {
 describe("loadConfig", () => {
   it("requests the public config for the e-shop with a response.ok check and no credentials", async () => {
     const { requests } = installFetch();
-    const config = await loadConfig("123456", { base: "https://api.example" });
+    const config = await loadConfig("123456", undefined, { base: "https://api.example" });
     expect(config.tips).toHaveLength(4);
     expect(requests[0].url).toBe("https://api.example/api/v1/public/config?eshopId=123456");
     expect(requests[0].init.credentials).toBe("omit");
@@ -150,7 +151,7 @@ describe("loadConfig", () => {
           init.signal.addEventListener("abort", () => reject(new Error("aborted")));
         }),
     );
-    await expect(loadConfig("123456", { timeoutMs: 20 })).resolves.toBeNull();
+    await expect(loadConfig("123456", undefined, { timeoutMs: 20 })).resolves.toBeNull();
   });
 
   it("the timeout also covers reading the body", async () => {
@@ -162,22 +163,107 @@ describe("loadConfig", () => {
           init.signal.addEventListener("abort", () => reject(new Error("aborted")));
         }),
     }));
-    await expect(loadConfig("123456", { timeoutMs: 20 })).resolves.toBeNull();
+    await expect(loadConfig("123456", undefined, { timeoutMs: 20 })).resolves.toBeNull();
   });
 });
 
-describe("currencyMatches", () => {
-  const config = { currency: null };
-  it("expects CZK for Czech and EUR for Slovak shops", () => {
-    expect(currencyMatches(config, "CZK", "cs")).toBe(true);
-    expect(currencyMatches(config, "EUR", "cs")).toBe(false);
-    expect(currencyMatches(config, "EUR", "sk")).toBe(true);
-    expect(currencyMatches(config, "CZK", "sk")).toBe(false);
-    expect(currencyMatches(config, null, "cs")).toBe(false);
+describe("loadConfig: Multishop scope", () => {
+  const BASE = { base: "https://api.example" };
+  const urlOf = async (scope) => {
+    const { requests } = installFetch();
+    await loadConfig("123456", scope, BASE);
+    return requests[0].url;
+  };
+
+  it("sends the sales channel GUID and the language of the store", async () => {
+    expect(await urlOf({ channel: GUID, language: "cs" })).toBe(`https://api.example/api/v1/public/config?eshopId=123456&channel=${GUID}&lang=cs`);
+    expect(await urlOf({ channel: GUID, language: "sk" })).toBe(`https://api.example/api/v1/public/config?eshopId=123456&channel=${GUID}&lang=sk`);
   });
 
-  it("trusts a currency named by the backend", () => {
-    expect(currencyMatches({ currency: "EUR" }, "EUR", "cs")).toBe(true);
-    expect(currencyMatches({ currency: "EUR" }, "CZK", "cs")).toBe(false);
+  it("omits the channel when there is none and the language when it is not cs/sk", async () => {
+    expect(await urlOf({ channel: null, language: "sk" })).toBe("https://api.example/api/v1/public/config?eshopId=123456&lang=sk");
+    expect(await urlOf({ channel: GUID, language: "en" })).toBe(`https://api.example/api/v1/public/config?eshopId=123456&channel=${GUID}`);
+    expect(await urlOf({ language: "CS" })).toBe("https://api.example/api/v1/public/config?eshopId=123456");
+    expect(await urlOf(undefined)).toBe("https://api.example/api/v1/public/config?eshopId=123456");
+  });
+
+  it("URL-encodes the query values", async () => {
+    const { requests } = installFetch();
+    await getPublicConfig("1&x=2", { channel: "a b&lang=en", language: "cs" }, BASE);
+    expect(requests[0].url).toBe("https://api.example/api/v1/public/config?eshopId=1%26x%3D2&channel=a+b%26lang%3Den&lang=cs");
+  });
+});
+
+describe("normalizeConfig: currencies (Multishop)", () => {
+  const withCurrencies = (currencies, extra) => normalizeConfig({ ...structuredClone(MULTI_CONFIG), currencies, ...extra });
+
+  it("keeps the base currency and valid exchange entries", () => {
+    const config = withCurrencies({ EUR: EUR_RATE, PLN: { rate: 5.8, decimals: 0, rounding: "up" }, HUF: { rate: 0.065, decimals: 4, rounding: "down" } });
+    expect(config.baseCurrency).toBe("CZK");
+    expect(Object.fromEntries(config.currencies)).toEqual({
+      EUR: { rate: 24.5, decimals: 2, rounding: "math" },
+      PLN: { rate: 5.8, decimals: 0, rounding: "up" },
+      HUF: { rate: 0.065, decimals: 4, rounding: "down" },
+    });
+  });
+
+  it("falls back to `currency` for the base currency and treats an unknown rounding as half-up", () => {
+    const config = normalizeConfig({ ...structuredClone(MULTI_CONFIG), baseCurrency: undefined, currencies: { EUR: { ...EUR_RATE, rounding: "bankers" } } });
+    expect(config.baseCurrency).toBe("CZK");
+    expect(config.currencies.get("EUR").rounding).toBe("math");
+    expect(withCurrencies({ EUR: { rate: 24.5, decimals: 2 } }).currencies.get("EUR").rounding).toBe("math");
+  });
+
+  it("drops poisoned entries", () => {
+    const config = withCurrencies({
+      EURO: EUR_RATE,
+      "E R": EUR_RATE,
+      CZK: EUR_RATE, // the base currency itself
+      USD: { rate: 0, decimals: 2 },
+      GBP: { rate: -1, decimals: 2 },
+      CHF: { rate: "24.5", decimals: 2 },
+      PLN: { rate: 1e9, decimals: 2 },
+      HUF: { rate: 1e-9, decimals: 2 },
+      RON: { rate: 5, decimals: 2.5 },
+      BGN: { rate: 12, decimals: 5 },
+      SEK: { rate: 2, decimals: -1 },
+      NOK: { rate: 2, decimals: "2" },
+      DKK: null,
+      JPY: [1, 2],
+      EUR: EUR_RATE,
+    });
+    expect([...config.currencies.keys()]).toEqual(["EUR"]);
+    // Keys a JSON answer can carry that would be dangerous on a plain object.
+    const proto = withCurrencies(JSON.parse('{"__proto__":{"rate":24.5,"decimals":2},"constructor":{"rate":1,"decimals":2}}'));
+    expect(proto.currencies.size).toBe(0);
+    expect(proto.currencies.get("constructor")).toBeUndefined();
+  });
+
+  it("upper-cases currency codes like the base currency, and drops a code that appears twice", () => {
+    const lower = withCurrencies({ eur: EUR_RATE, pln: { rate: 5.8, decimals: 0, rounding: "up" } }, { baseCurrency: "czk" });
+    expect(lower.baseCurrency).toBe("CZK");
+    expect([...lower.currencies.keys()]).toEqual(["EUR", "PLN"]);
+    expect(lower.currencies.get("EUR")).toEqual(EUR_RATE);
+    // The base currency in another case is still the base currency.
+    expect(withCurrencies({ czk: EUR_RATE, EUR: EUR_RATE }).currencies.has("CZK")).toBe(false);
+    // "eur" and "EUR" with different data: ambiguous, neither is used.
+    const twice = withCurrencies({ eur: { rate: 25, decimals: 2 }, EUR: EUR_RATE, PLN: { rate: 5.8, decimals: 0 } });
+    expect([...twice.currencies.keys()]).toEqual(["PLN"]);
+  });
+
+  it("ignores a malformed currencies field and currencies without a valid base currency", () => {
+    expect(withCurrencies([EUR_RATE]).currencies.size).toBe(0);
+    expect(withCurrencies("EUR").currencies.size).toBe(0);
+    const noBase = withCurrencies({ EUR: EUR_RATE }, { baseCurrency: "Kč", currency: undefined });
+    expect(noBase.baseCurrency).toBeNull();
+    expect(noBase.currencies.size).toBe(0);
+  });
+
+  it("an older config (no baseCurrency, no currencies) still works", () => {
+    const config = normalizeConfig(structuredClone(CONFIG));
+    expect(config.baseCurrency).toBeNull();
+    expect(config.currencies.size).toBe(0);
+    expect(config.tips).toHaveLength(4);
+    expect(normalizeConfig({ ...structuredClone(CONFIG), currency: "eur" }).baseCurrency).toBe("EUR");
   });
 });
