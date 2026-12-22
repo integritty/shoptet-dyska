@@ -54,11 +54,12 @@ function buildTip(config, text, fmt, handlers, ui) {
     }),
   );
   const titleId = "dyska-tip-title";
-  const thanks = el("p", { class: "dyska-thanks", role: "status" });
+  const thanks = el("div", { class: "dyska-thanks", role: "status" });
   const section = el("section", { class: "dyska-card dyska-tip", "aria-labelledby": titleId }, [
     el("h3", { class: "dyska-title", id: titleId, text: text.tipTitle }),
-    el("p", { class: "dyska-hint", text: text.tipHint }),
-    el("div", { class: "dyska-coins", role: "group", "aria-label": text.tipGroup }, buttons),
+    el("div", { class: "dyska-hint", text: text.tipHint }),
+    // data-count selects the coin column rule (see coinColumns in styles.js).
+    el("div", { class: "dyska-coins", role: "group", "aria-label": text.tipGroup, "data-count": buttons.length }, buttons),
     thanks,
   ]);
   return {
@@ -160,7 +161,7 @@ const GIFT_TITLE_ID = "dyska-gift-title";
 
 function giftHeading(gift, text, fmt, lightbox) {
   const title = el("h3", { class: "dyska-title", id: GIFT_TITLE_ID, text: `${text.giftTitle} (${fmt(gift.price)})` });
-  const hint = el("p", { class: "dyska-hint", text: text.giftHint });
+  const hint = el("div", { class: "dyska-hint", text: text.giftHint });
   const image = imageOf(gift);
   if (!image) return [title, hint];
   const thumb = el("button", { type: "button", class: "dyska-thumb", "aria-label": text.cardZoom, "aria-haspopup": "dialog" }, [
@@ -243,7 +244,7 @@ function buildHeading(text) {
   if (!text.blockTitle && !text.blockSubtitle) return null;
   return el("header", { class: "dyska-heading" }, [
     text.blockTitle ? el("h2", { class: "dyska-block-title", id: BLOCK_TITLE_ID, text: text.blockTitle }) : null,
-    text.blockSubtitle ? el("p", { class: "dyska-block-subtitle", text: text.blockSubtitle }) : null,
+    text.blockSubtitle ? el("div", { class: "dyska-block-subtitle", text: text.blockSubtitle }) : null,
   ]);
 }
 
@@ -271,10 +272,11 @@ function focusBlock(root) {
   target.focus();
 }
 
-// Builds the block with DOM APIs only. `update(state)` reflects the cart; it never changes the cart itself.
+// Builds the block with DOM APIs only. Texts are <div>s, not <p>s: template rules such as `#content p { margin }` would
+// beat the block's own rules (see styles.js). `update(state)` reflects the cart; it never changes the cart itself.
 // `destroy()` removes the block and the card lightbox (which lives in <body>, see createLightbox).
 export function createView({ config, text, fmt, handlers }) {
-  const error = el("p", { class: "dyska-error", role: "alert", hidden: true });
+  const error = el("div", { class: "dyska-error", role: "alert", hidden: true });
   const ui = { busy: false };
   const parts = [];
   const lightbox = createLightbox({

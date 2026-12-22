@@ -193,7 +193,7 @@ describe("view: texts", () => {
   it("renders the block title and subtitle only when filled", () => {
     const both = build({ texts: { blockTitle: "Doplňky", blockSubtitle: "Vyberte si" } }).view.root;
     expect(both.querySelector(".dyska-heading h2").textContent).toBe("Doplňky");
-    expect(both.querySelector(".dyska-heading p").textContent).toBe("Vyberte si");
+    expect(both.querySelector(".dyska-heading .dyska-block-subtitle").textContent).toBe("Vyberte si");
     expect(both.firstElementChild.className).toBe("dyska-heading");
     document.body.textContent = "";
     const onlyTitle = build({ texts: { blockTitle: "Jen titulek" } }).view.root;

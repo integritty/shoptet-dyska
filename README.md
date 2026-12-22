@@ -213,11 +213,33 @@ while they load):
   block, created on the first open and appended to `<body>`; `destroy()` removes it. The two control labels are not
   merchant texts (they cannot be overridden through `texts`).
 
-Template overrides: image rules use `img.dyska-...` selectors and set display, size, min/max size, margin, padding, border
-and `object-fit` explicitly. Only `width` and `height` of the coin, service and thumbnail images are `!important` (a
-template `img` rule with an id selector would otherwise push the image out of its fixed slot); nothing else is. Icon
-`fill`/`stroke` are set in the stylesheet (`.dyska-thumb-icon`, `.dyska-lightbox-close-icon` and their children), not as
-SVG attributes, so template `svg` / `path` rules cannot fill them.
+Template overrides: template rules with an id selector (`#content p`, `#content h3`, `#content img` ...) beat the block's
+class rules, so `!important` is used selectively, only where such a rule would break the block's layout or legibility:
+
+- **Images:** image rules use `img.dyska-...` selectors and set display, size, min/max size, margin, padding, border
+  and `object-fit` explicitly. Only `width` and `height` of the coin, service and thumbnail images are `!important` (a
+  template `img` rule would otherwise push the image out of its fixed slot).
+- **Headings and labels:** the block's own headings (`h2.dyska-block-title`, `h3.dyska-title`) and labels (service rows
+  `label.dyska-service`, note labels) get `margin: 0`, `text-transform: none` and `letter-spacing: normal` as
+  `!important` (measured: Disco adds 22 px below every `#content p`, a template `label` rule 4 px below each service row
+  on 6 templates, Tango and Techno uppercase `h3`). Their font, size and colour are not `!important`.
+- **Texts:** the subtitle, hints, the thanks line and the error are `<div>`s, not `<p>`s, so template `p` rules do not
+  reach them.
+- **Type scale:** the block root has `font-size: max(1em, 14px)` (a template with a 12 px base, like Tango, does not shrink
+  it; a larger base is kept) and every size inside is relative to it; `text-transform` and `letter-spacing` are reset on
+  the root and inherited. Labels take the block font (`font: inherit`), not the template label size.
+
+Icon `fill`/`stroke` are set in the stylesheet (`.dyska-thumb-icon`, `.dyska-lightbox-close-icon` and their children),
+not as SVG attributes, so template `svg` / `path` rules cannot fill them.
+
+Coin grid: coins are at least 84 px wide with an 8 px gap. The generic rule (`repeat(auto-fit, minmax(84px, 1fr))`, as
+many columns as fit) never overflows but can leave one coin alone on the last row (4 coins at 268-359 px: 3 + 1). The
+coin group carries `data-count` (the number of coins), and for 4-8 coins a rule per count takes the widest column count
+that fits and leaves no single coin on the last row: 4 coins 4 or 2 x 2, 5 coins 5 or 3 + 2, 6 coins 6 or 3 + 3, 7
+coins 7 or 4 + 3, 8 coins 8, 4 + 4 or 3 + 3 + 2 (`coinColumns` in `styles.js`). The width switch is a `clamp()` step
+function of the container width in the min track size, so it follows the block's real width without JS or container
+queries. Below the narrowest of those widths (and for 1-3 or more than 8 coins) the generic rule applies; only 3 and 5
+coins below 268 px and 7 coins below 360 px can still end with a single coin.
 
 Transitions (thumbnail hover, lightbox fade-in) are switched off for `prefers-reduced-motion: reduce`.
 

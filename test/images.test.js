@@ -676,13 +676,26 @@ describe("backward compatibility: no images", () => {
     expect(lightboxes()).toHaveLength(0);
   });
 
+  // Markup changes made later on purpose, for the stylesheet (see styles.js): the texts are <div>s instead of <p>s
+  // (template rules such as #content p), and the coin group carries the coin count (data-count, the coin columns).
+  const laterMarkup = (html) => {
+    const coins = html.split('class="dyska-coin"').length - 1;
+    return html
+      .replaceAll("<p class=", "<div class=")
+      .replaceAll("</p>", "</div>")
+      .replace(/(<div class="dyska-coins" role="group" aria-label="[^"]*")>/, `$1 data-count="${coins}">`);
+  };
+
   it("renders exactly the DOM of release 0.4.0 (outerHTML against a fixture captured from commit f9b1b6c)", () => {
     const file = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "view-no-images.json");
     const fixture = JSON.parse(readFileSync(file, "utf8"));
     const current = renderScenarios({ normalizeConfig, textsFor, createView });
     expect(Object.keys(fixture)).toEqual(["initial", "selected", "busy-slovak-customised", "single-card-hidden"]);
     expect(Object.keys(current)).toEqual(Object.keys(fixture));
-    for (const name of Object.keys(fixture)) expect(current[name], name).toBe(fixture[name]);
+    for (const name of Object.keys(fixture)) {
+      expect(laterMarkup(fixture[name]), name).toContain('data-count="4"');
+      expect(current[name], name).toBe(laterMarkup(fixture[name]));
+    }
   });
 });
 
