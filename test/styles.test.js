@@ -137,6 +137,16 @@ describe("styles", () => {
     expect(coinColumnsAt(8, 300)).toBe(3);
   });
 
+  it("the coin grid is never narrower than one coin (shrink-to-fit containers)", () => {
+    expect(CSS_TEXT).toMatch(/\.dyska-block \.dyska-coins\{[^}]*min-width:84px/);
+    const style = document.createElement("style");
+    style.textContent = CSS_TEXT;
+    document.head.appendChild(style);
+    const view = createView({ config: normalizeConfig(CONFIG), text: textsFor("cs"), fmt: (m) => String(m), handlers: {} });
+    document.body.appendChild(view.root);
+    expect(getComputedStyle(view.root.querySelector(".dyska-coins")).minWidth).toBe("84px");
+  });
+
   it("view.js marks the coin group with the coin count", () => {
     for (const count of [1, 4, 7]) {
       const tips = Array.from({ length: count }, (_, i) => ({ amount: (i + 1) * 1000, code: `DYSKA-TIP-${(i + 1) * 1000}` }));
@@ -166,9 +176,13 @@ describe("styles", () => {
     for (const name of ["dyska-block-subtitle", "dyska-hint", "dyska-thanks", "dyska-error"]) {
       expect(new RegExp(`\\.dyska-block \\.${name}\\{margin:0;`).test(CSS_TEXT), name).toBe(true);
     }
-    // Applied against id-selector template rules like those of Disco, Tango and Techno.
+    // Applied against id-selector template rules like those of Disco, Tango and Techno (id-selector div rules are out of
+    // scope, see README "Template overrides").
+    for (const name of ["dyska-block-title", "dyska-title"]) {
+      expect(new RegExp(`\\.dyska-block \\.${name}\\{[^}]*line-height:1\\.25`).test(CSS_TEXT), name).toBe(true);
+    }
     const template = document.createElement("style");
-    template.textContent = "#content p,#content div,#content h2,#content h3,#content label{margin:0 0 22px;text-transform:uppercase;letter-spacing:2px}";
+    template.textContent = "#content p,#content h2,#content h3,#content label{margin:0 0 22px;text-transform:uppercase;letter-spacing:2px}";
     const style = document.createElement("style");
     style.textContent = CSS_TEXT;
     document.head.append(template, style);

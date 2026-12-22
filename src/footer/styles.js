@@ -4,7 +4,8 @@ import { STYLE_ATTR } from "./constants.js";
 // COIN_MIN columns as fit, which never overflows but can leave one coin alone on the last row (4 coins at 268-359 px: 3 + 1).
 // view.js sets data-count (the number of coins) on .dyska-coins, and a rule per count up to COIN_COUNT_MAX picks the
 // first column count from coinColumns(n) whose coins fit at COIN_MIN (4 coins: 4 in a row, otherwise 2 x 2). Below the
-// narrowest of them, and for other counts, the generic rule applies.
+// narrowest of them, and for other counts, the generic rule applies. min-width keeps one coin wide in a shrink-to-fit
+// container, where the percentage min track of the per-count rules counts as auto.
 const COIN_MIN = 84;
 const COIN_GAP = 8;
 export const COIN_COUNT_MAX = 8;
@@ -69,12 +70,12 @@ export const CSS_TEXT = `
 .dyska-block[hidden],.dyska-block [hidden]{display:none !important}
 .dyska-block .dyska-heading{display:grid;gap:4px}
 .dyska-block h2.dyska-block-title,.dyska-block h3.dyska-title,.dyska-block label.dyska-service,.dyska-block .dyska-note label{margin:0 !important;text-transform:none !important;letter-spacing:normal !important}
-.dyska-block .dyska-block-title{font:inherit;font-size:1.3em;font-weight:700;color:inherit}
+.dyska-block .dyska-block-title{font:inherit;font-size:1.3em;font-weight:700;line-height:1.25;color:inherit}
 .dyska-block .dyska-block-subtitle{margin:0;opacity:.8}
 .dyska-block .dyska-card{border:1px solid var(--dyska-border);border-radius:var(--dyska-radius);padding:16px;display:grid;gap:12px}
-.dyska-block .dyska-title{font:inherit;font-size:1.15em;font-weight:700;color:inherit}
+.dyska-block .dyska-title{font:inherit;font-size:1.15em;font-weight:700;line-height:1.25;color:inherit}
 .dyska-block .dyska-hint{margin:0;opacity:.8;font-size:.95em}
-.dyska-block .dyska-coins{display:grid;grid-template-columns:repeat(auto-fit,minmax(${COIN_MIN}px,1fr));gap:${COIN_GAP}px}
+.dyska-block .dyska-coins{display:grid;grid-template-columns:repeat(auto-fit,minmax(${COIN_MIN}px,1fr));gap:${COIN_GAP}px;min-width:${COIN_MIN}px}
 ${coinRules}
 .dyska-block .dyska-coin,.dyska-block .dyska-step,.dyska-block .dyska-link{appearance:none;font:inherit;color:inherit;text-transform:none;letter-spacing:normal;box-shadow:none;margin:0;cursor:pointer;background:transparent}
 .dyska-block .dyska-coin{min-height:48px;padding:8px 12px;border:2px solid var(--dyska-border);border-radius:var(--dyska-radius);font-weight:600;transition:background-color .15s,border-color .15s}

@@ -145,7 +145,7 @@ only. Text keys and limits (code points): `blockTitle` 120, `blockSubtitle` 240,
 `servicesTitle` 120, `parcelProtectionName` 80, `parcelProtectionHint` 200, `priorityShippingName` 80,
 `priorityShippingHint` 200, `giftTitle` 120 (the card price is appended in brackets), `giftHint` 300, `giftPlaceholder` 120
 (the placeholder of the dedication field). `blockTitle` / `blockSubtitle` are rendered as a heading (`h2.dyska-block-title`,
-`p.dyska-block-subtitle`) above the cards only when filled. There is one set of texts per shop (the merchant writes in the
+`div.dyska-block-subtitle`) above the cards only when filled. There is one set of texts per shop (the merchant writes in the
 shop language); texts that are not set keep the Czech / Slovak defaults from `i18n.js` (`textsFor(language, overrides)`).
 The administration keeps a copy of the defaults (placeholders and preview) in `apps/admin/src/block-defaults.ts` of the
 backend repository: change both together.
@@ -227,7 +227,15 @@ class rules, so `!important` is used selectively, only where such a rule would b
   reach them.
 - **Type scale:** the block root has `font-size: max(1em, 14px)` (a template with a 12 px base, like Tango, does not shrink
   it; a larger base is kept) and every size inside is relative to it; `text-transform` and `letter-spacing` are reset on
-  the root and inherited. Labels take the block font (`font: inherit`), not the template label size.
+  the root and inherited. Headings have `line-height: 1.25` (the root inherits the template line-height, which can be an
+  absolute value such as 18 px). Labels set `font: inherit`, so a plain template `label` rule does not change their size;
+  a template rule with an id selector (`#content label { font-size }`) still does.
+- **Limits:** a template rule with an id selector on `div` (`#content div { margin; text-transform }`) is not handled:
+  it reaches the block root, the text `<div>`s and the coin grid, and the root `text-transform: none` reset does not hold
+  against it. No Shoptet template measured has such a rule.
+- **Merchant CSS:** to override the heading / label `margin`, `text-transform` or `letter-spacing`, custom CSS needs
+  `!important`; to change the coin columns, it needs at least the specificity of the per-count rules (0,3,0), e.g.
+  `.dyska-block .dyska-coins[data-count="4"]`.
 
 Icon `fill`/`stroke` are set in the stylesheet (`.dyska-thumb-icon`, `.dyska-lightbox-close-icon` and their children),
 not as SVG attributes, so template `svg` / `path` rules cannot fill them.
