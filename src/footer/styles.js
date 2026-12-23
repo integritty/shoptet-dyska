@@ -144,7 +144,7 @@ ${coinRules}
 .dyska-lightbox .dyska-lightbox-close-icon,.dyska-lightbox .dyska-lightbox-close-icon *{fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round}
 @keyframes dyska-fade{from{opacity:0}}
 @media (prefers-reduced-motion:reduce){.dyska-block .dyska-coin{transition:none}.dyska-block img.dyska-thumb-img{transition:none}.dyska-block .dyska-thumb:hover img.dyska-thumb-img{transform:none}.dyska-lightbox{animation:none}}
-@media (max-width:480px){.dyska-block .dyska-card{padding:12px}.dyska-block .dyska-service{grid-template-columns:auto 1fr}.dyska-block .dyska-service .dyska-price{grid-column:2}.dyska-block .dyska-service--image{grid-template-columns:auto 40px 1fr}.dyska-block .dyska-service--image .dyska-price{grid-column:3}}
+@media (max-width:479px){.dyska-block .dyska-card{padding:12px}.dyska-block .dyska-service{grid-template-columns:auto 1fr}.dyska-block .dyska-service .dyska-price{grid-column:2}.dyska-block .dyska-service--image{grid-template-columns:auto 40px 1fr}.dyska-block .dyska-service--image .dyska-price{grid-column:3}}
 `;
 
 // Adds the stylesheet once. The style element is created with textContent only.
