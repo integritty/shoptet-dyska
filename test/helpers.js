@@ -70,7 +70,11 @@ function defaultPrice(code) {
 // removeFromCart return a promise that resolves with {code: 200|500} (HTTP 200 even for a failure).
 //   failCodes     add of these codes fails; `failMode`: "code500" (resolves {code: 500}), "reject", "silent" (never answers)
 //   removeFails   remove of lines with these codes fails the same way
-//   wrongPrices   {code: unit price} charged instead of the announced one
+//   wrongPrices   {code: unit price} charged instead of the announced one (before and after discounts)
+//   discountedPrices {code: unit price} after a discount (coupon, discount rule): only `priceWithVat` gets it,
+//                 `priceWithoutDiscount` keeps the price before the discount, as on a live shop
+//   noListPrice   the data layer lines carry no `priceWithoutDiscount` (only `priceWithVat`)
+//   listPrices    {code: value} put into `priceWithoutDiscount` as is (e.g. 0 or a negative placeholder)
 //   chargedPrices {code: unit price} table of what Shoptet charges in the page currency (Multishop store in another
 //                 currency, e.g. EUR_CHARGED); codes missing from it are charged as in CONFIG
 //   salesChannelGuid / salesChannelId / currencyInfo  added to the data layer only when given
@@ -85,6 +89,9 @@ export function installShoptet(options) {
     removeFails: [],
     failMode: "code500",
     wrongPrices: {},
+    discountedPrices: {},
+    noListPrice: false,
+    listPrices: {},
     chargedPrices: {},
     ...options,
   };
@@ -105,7 +112,12 @@ export function installShoptet(options) {
     const existing = shoptetData.cart.find((l) => l.code === code);
     if (existing) existing.quantity += quantity;
     else {
-      shoptetData.cart.push({ code, quantity, itemId: `item${nextId}`, priceId: `price${nextId++}`, guid: `g${nextId}`, priceWithVat: priceOf(code) });
+      // Unit prices in major units, like the live data layer: priceWithVat after discounts, priceWithoutDiscount before.
+      const line = { code, quantity, itemId: `item${nextId}`, priceId: `price${nextId++}`, guid: `g${nextId}` };
+      line.priceWithVat = opts.discountedPrices[code] ?? priceOf(code);
+      if (code in opts.listPrices) line.priceWithoutDiscount = opts.listPrices[code];
+      else if (!opts.noListPrice) line.priceWithoutDiscount = priceOf(code);
+      shoptetData.cart.push(line);
     }
   };
   for (const line of opts.cart) addLine(line.code, line.quantity || 1);

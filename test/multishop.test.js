@@ -174,11 +174,19 @@ describe("Multishop store in a foreign currency", () => {
     expect(shop.data.cart.map((l) => l.code)).toEqual(["NORM-1"]);
   });
 
-  it("still checks only lines with quantity 1", async () => {
+  it("checks lines with a quantity above 1 too", async () => {
     await boot({ ...EUR_STORE, cart: [NORM, { code: "DYSKA-CARD", quantity: 1 }], wrongPrices: { "DYSKA-CARD": 99 } });
     root().querySelector('.dyska-step[aria-label="Pridať kartičku"]').click();
     await settle();
-    expect(shop.data.cart.find((l) => l.code === "DYSKA-CARD").quantity).toBe(2);
+    expect(shop.data.cart.find((l) => l.code === "DYSKA-CARD")).toBeUndefined();
+    expect(alert().hidden).toBe(false);
+  });
+
+  it("compares the converted price before discounts, so a coupon does not undo the change", async () => {
+    await boot({ ...EUR_STORE, discountedPrices: { "DYSKA-PROTECTION": 1.06 } });
+    root().querySelector('input[data-service="parcelProtection"]').click();
+    await settle();
+    expect(shop.data.cart.map((l) => l.code)).toEqual(["NORM-1", "DYSKA-PROTECTION"]);
     expect(alert().hidden).toBe(true);
   });
 });

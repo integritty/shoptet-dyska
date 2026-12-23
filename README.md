@@ -84,10 +84,15 @@ in both cases (https only); `DYSKA_OUT_FILE` redirects the output (the build tes
   Cards are one line whose quantity is the number of cards. Quantities the block cannot show (a tip or service with quantity > 1,
   two tip lines, more cards than allowed) are normalised once automatically (quantity 1, cards within the limit); if that fails
   the error stays and nothing is retried in a loop. Cart lines of carriers that are no longer offered get a notice with a remove button.
-  After an added item the `priceWithVat` in the data layer is compared with the announced price, **only for lines with
-  quantity 1** (it is not verified whether `priceWithVat` is a unit price or a line total, see TODO); a difference removes the
-  item again and shows an error. In the base currency the price must match exactly, in another currency (Multishop) within
-  one minor unit of the converted price. A line with a higher quantity or without `priceWithVat` cannot be checked and is accepted.
+  After an added item every cart line of that code is checked against the announced price; a difference removes **every
+  line of that carrier code** (not just the added item: adding a card to a card line with two cards removes the whole line,
+  all three cards, and the previous quantity is not put back) and shows an error. The data layer carries unit prices
+  (verified at quantities 1 and 2): `priceWithoutDiscount` before discounts and `priceWithVat` after them; without a
+  discount both are equal. The price **before discounts** is compared, so a coupon or a discount rule that also lowers the
+  carriers does not undo the change; a line without `priceWithoutDiscount`, or with a value of 0 or less, falls back to
+  `priceWithVat` (then a discounted carrier is removed as a wrong price), and a line with neither cannot be checked and is
+  accepted. In the base currency the price must match exactly, in another currency (Multishop) within one minor unit of
+  the converted price.
   After any successful change (even when a later step failed) `shoptet.cart.getCartContent(true)` redraws the cart table (page
   reload if that function does not exist).
 - **Gift text:** one textarea per card, limited to the config `maxLength` in code points (no `maxlength` attribute, which would count
@@ -179,10 +184,43 @@ still offered:
   refused; dot segments (`/../`, `/%2e%2e/`) are resolved by the parser first and the result then no longer matches.
   Other areas of the CDN (`/prj/...`, `/addons/...`, `/usr/<host>/user/documents/...`) are refused. A query string is
   kept (cache busting). The normalised URL (`url.href`) is used. `javascript:`, `data:`, `blob:` and `http:` are refused.
-- `width` / `height` (the size of the `full` image) are optional: absent or `null`, or an integer 1-4000; any other value
-  drops the image. They are set as attributes of the lightbox image (the browser's intrinsic size hint); they do not
-  reserve space before the image loads (the lightbox image is sized `auto` within the viewport), which does not matter
-  because the lightbox is a fixed overlay and nothing on the page moves. Other fields are ignored.
+- `width` / `height` (the size of the **uploaded** image, e.g. 260 x 260 for the default coins) are optional: absent or
+  `null`, or an integer 1-4000; any other value drops the image. They are set as attributes of the lightbox image (the
+  browser's aspect ratio hint until the image has loaded); they do not reserve space before the image loads (the
+  lightbox image is sized `auto` within the viewport), which does not matter because the lightbox is a fixed overlay and
+  nothing on the page moves. They are also what the white frame of the cuts is cropped by (below). Other fields are ignored.
+
+**White frame of the cuts.** `thumb` is the `detail` cut and `full` the `big` cut. Shoptet makes a cut by fitting the
+uploaded image into a fixed 4:3 frame (detail 423 x 318, big 1024 x 768) without upscaling, centred, and fills the rest
+of the frame with opaque white (only the uploaded image keeps its transparency); measured on the detail cut of a 260 x 260
+coin: white up to x 81 / y 28, the coin at x 82-341, y 29-288. On a dark template that white showed as a ring around the
+round coins. The block therefore shows only the uploaded image: once an image has loaded, `contentRect` (`image.js`)
+computes where the uploaded image lies in the cut from `width` / `height` and the loaded file's natural size (scale
+`min(1, cut / source)` per side, centred; cut sizes are not hard-coded), `cropRect` leaves out 2 more cut pixels on every
+side that borders the frame (whole-pixel placement, resampling), and the image gets `data-crop` plus CSS variables:
+
+- coin, service and thumbnail images: `--dyska-zoom` (`coverZoom`), applied with the `scale` property around the centre,
+  so the uploaded image alone covers the unchanged square box. A zoom above `MAX_COVER_ZOOM` (2.5; a very wide or tall
+  uploaded image, e.g. 800 x 100 would need about 6.5) is not applied and the image is drawn as before. `scale` does not
+  change the layout box, but the enlarged painted box would count as overflow (a horizontal page scroll on a narrow
+  screen), so every zoomed image sits in a clipping parent: the coin button (`overflow: clip`, `hidden` as fallback; the
+  coin image also clips itself to a circle with `clip-path`), a `<span class="dyska-service-media">` around the service
+  image (rounded, `overflow: clip`; the service row itself is not clipped) and the thumbnail button (`overflow: hidden`).
+  A parent's overflow clips its content, not its own focus outline. The box sizes stay fixed, so the layout does not move;
+  the only DOM change is the service image wrapper. The coin and service images have `transition: none`, so a template
+  rule such as `img { transition: all }` cannot animate the zoom.
+- lightbox: `clip-path: inset(...)` cuts the frame away (with the corner radius) and the maximum size grows by the frame
+  (`--dyska-fit-w` / `-h`), so the uploaded image alone fits the viewport (not upscaled beyond its own size); the
+  transparent frame area overflows the overlay (`overflow: hidden`) and a click on it closes like a click on the backdrop.
+  Another image drops the crop until it has loaded itself (a file already loaded under the same URL is cropped at once).
+
+With `width` / `height` known, an image is hidden (`data-pending`, `visibility: hidden`; its box keeps its size, so
+nothing moves) until its `load` event has set the crop or decided against it, so the white frame never flashes before
+the crop; the same holds for the lightbox image while a new image loads. After an `error` it is shown as before. Without
+`width` / `height`, when the natural size is unknown, when the cut has no frame (the uploaded image has the cut's aspect
+ratio) or when the zoom would exceed the cap, the loaded image is drawn as before (whole cut, `object-fit`). Browsers
+without the `scale` property (Chrome < 104, Safari < 14.1, Firefox < 72) draw the coin image smaller within its box but
+without the white ring, and the service image and the card thumbnail as before.
 
 Rendering (images are `<img>` built with `createElement`/`setAttribute`, `referrerpolicy="no-referrer"`, `decoding="async"`;
 coin, service and thumbnail images have fixed width/height attributes and CSS sizes, so the block layout does not move
@@ -218,7 +256,9 @@ class rules, so `!important` is used selectively, only where such a rule would b
 
 - **Images:** image rules use `img.dyska-...` selectors and set display, size, min/max size, margin, padding, border
   and `object-fit` explicitly. Only `width` and `height` of the coin, service and thumbnail images are `!important` (a
-  template `img` rule would otherwise push the image out of its fixed slot).
+  template `img` rule would otherwise push the image out of its fixed slot). The crop rules (`scale`, `clip-path`, the
+  lightbox `max-width` / `max-height` under `data-crop`) are not `!important`; a template id-selector rule that sets
+  `scale`, `clip-path` or `transform-origin` on `img` inside the cart would break the crop (none is known).
 - **Headings and labels:** the block's own headings (`h2.dyska-block-title`, `h3.dyska-title`) and labels (service rows
   `label.dyska-service`, note labels) get `margin: 0`, `text-transform: none` and `letter-spacing: normal` as
   `!important` (measured: Disco adds 22 px below every `#content p`, a template `label` rule 4 px below each service row
@@ -278,13 +318,16 @@ converts them in a store with another currency by the project exchange rate (mea
   not offered, and of tips converted to the same amount only the first (smallest) is offered; a service or the gift card
   converted to 0 is not offered (its section is hidden). When nothing is left, the block is not rendered. A cart line of an
   item that is not offered gets the usual "no longer offered" notice.
-- **Price check:** exact in the base currency (as before); in another currency `priceWithVat` may differ from the converted price
-  by one minor unit at `decimals` (Shoptet's own rounding may differ). Still only for lines with quantity 1.
+- **Price check:** exact in the base currency (as before); in another currency the charged unit price (`priceWithoutDiscount`,
+  fallback `priceWithVat`) may differ from the converted price by one minor unit at `decimals` (Shoptet's own rounding may
+  differ). Every line is checked, whatever its quantity. Verified on 2026-12-23 in a store switched to EUR: both prices are
+  in the page currency (the 10 Kč tip: `priceWithoutDiscount` 0.41 €, `priceWithVat` 0.37 € with a 10 % coupon; a product
+  without a discount 9.21 / 9.21 €), and adding a carrier with the coupon applied passed the check.
 - **Gift texts:** `sessionStorage` and the notes `ref` are per project (`eshopId`); stores live on different domains, so each has
   its own `sessionStorage` and nothing is shared or mixed between them.
 - **Cart page:** `detectPage` checks the path first (`/objednavka/krok-2/`, `/objednavka/krok-1/`, then `/kosik/`) and only
   then the data layer `pageType` (`cart`, `thankYou`), so a cart at another path is still recognised by pageType `cart`
-  (the Slovak store cart was verified at `/kosik/` with pageType `cart`).
+  (the Slovak store cart was verified at `/kosik/` and at the language-prefixed `/sk/kosik/`, pageType `cart`).
 - **Older backend:** a config without `baseCurrency`/`currencies` behaves exactly as before (one currency, no conversion).
 - **Release note:** a store in a language other than `cs`/`sk` no longer shows the block (previously it showed the Czech texts).
 
@@ -313,21 +356,26 @@ No cookies are sent (`credentials: "omit"`), the `ref` travels only in request b
 
 ## TODO: verify on a live Shoptet shop
 
-Everything below is an assumption taken from measurements during development or from general Shoptet behaviour; it was not
-exercised against a live storefront.
+Open items (`[ ]`) are assumptions taken from measurements during development or from general Shoptet behaviour that were not
+exercised against a live storefront. Checked items (`[x]`) were verified on the test shop `integritty.myshoptet.com`
+(Multishop, Slovak store at `/sk/`) on 2026-12-23.
 
 - [ ] Mount point on `/kosik/` per template: the list in `MOUNT_TARGETS` (`.cart-table`, `.cart-content`, `#content-wrapper`, `main`) is a guess. `<div id="dyska-mount">` overrides it.
 - [ ] After a silent `addToCart`/`removeFromCart` the data layer `cart` is updated and `ShoptetDataLayerUpdated` fires; otherwise the block reports an error after 8 s. Whether the call returns a promise-like value resolving with `{code: 200|500}` (documented for the AJAX response) is also unverified; without it only the timeout applies.
-- [ ] `priceWithVat` in `dataLayer.shoptet.cart[]` is the unit price with VAT in major units. Until verified, the price check runs only for lines with quantity 1 (TODO: for quantity > 1 compare unit price once this is confirmed, and `itemPrice` vs `unitPrice`).
+- [x] Prices in `dataLayer.shoptet.cart[]` are unit prices with VAT in major units: `priceWithVat` after discounts (a 10 % coupon made the 20 tip 18; a 225 product at quantity 2 showed 202.5), `priceWithoutDiscount` before them (225 at quantities 1 and 2, the tip 20). Without a discount both are equal (CZK 225 / 225; EUR 9.21 / 9.21). The price check now compares `priceWithoutDiscount` (fallback `priceWithVat`, also when it is 0 or less) on every line, whatever its quantity.
+- [x] Multishop price check in a foreign-currency store (EUR): `priceWithoutDiscount` is in the page currency (the 10 Kč tip showed 0.41 €, discounted by a 10 % coupon 0.37 € in `priceWithVat`), and adding a carrier with the 10 % coupon applied passed the check.
 - [ ] `shoptet.cart.getCartContent(true)` exists and redraws the cart table (otherwise the block reloads the page after every change).
 - [ ] `removeFromCart` semantics of `amount`: the block always removes the whole line and re-adds (it never uses `updateQuantityInCart`, whose semantics are unmeasured).
-- [ ] Step 2: `textarea#remark` and `#add-note`, whether `postSuccessfulValidation` is called on every submit path, any `maxlength`/server limit of the remark, the exact `dataLayer.pageType` values (`thankYou`).
-- [ ] Mini cart / side panel and "quick checkout" are not handled (the docs do not confirm they exist as separate DOM).
+- [x] Step 2: `textarea#remark` and `#add-note` exist on `/sk/objednavka/krok-2/` (pageType `customerDetails`); the remark has no `maxlength`. On submit the hook appended `Venovanie: …` and the `[dyska:<ref>]` marker after the customer's own note; after a failed validation and a second submit the fragment was not duplicated. The order note in the Shoptet administration contained both. The thank-you page has pageType `thankYou` and the stored gift was cleared there.
+- [ ] Step 2: whether `postSuccessfulValidation` is called on every submit path, and any server-side limit of the remark.
+- [x] Mini cart: the template's side cart (`.cart-widget`) lists carrier lines like any other product. The block is not rendered there (by design, unchanged).
+- [ ] "Quick checkout" is not handled (not seen on the test shop).
 - [ ] Step 1 (`/objednavka/krok-1/`) does not show the block; decide whether it should.
-- [ ] Slovak URLs: the cart of a Slovak Multishop store was verified at `/kosik/` with pageType `cart`; `/objednavka/krok-2/` and language-prefixed shops (`/sk/kosik/`) are not verified.
-- [ ] Multishop: the `rounding` values Shoptet uses for currencies (only `up`, `down`, `math` are known to the block) and whether Shoptet's conversion always stays within one minor unit of `convertPrice`; step 2 and the order remark in a foreign-currency store.
+- [x] Slovak URLs: on a language-prefixed Multishop store `/sk/kosik/`, `/sk/objednavka/krok-1/` (pageType `billingAndShipping`, the block is not shown) and `/sk/objednavka/krok-2/` work; earlier a Slovak store cart was verified at `/kosik/` with pageType `cart`.
+- [ ] Multishop: the `rounding` values Shoptet uses for currencies (only `up`, `down`, `math` are known to the block) and whether Shoptet's conversion always stays within one minor unit of `convertPrice` (one EUR case passed, see above); step 2 and the order remark in a foreign-currency store.
 - [ ] Template matrix (Classic, Step, Techno, Tango, Waltz, Disco, Samba and Designer templates): CSS conflicts, dark templates, mobile layout, keyboard and screen-reader behaviour.
-- [ ] Interaction with discounts, free shipping thresholds, gift-with-order add-ons and coupons (carriers count towards the cart value).
+- [x] Discounts and coupons: a coupon discounts the carriers too, unless the backend turns the `sales` flags of their price list off; the block accepts discounted carriers (see the price check). Known behaviour: carriers count towards Shoptet's free-shipping threshold (Shoptet has no per-product exclusion). A gift-with-order item coexists with the block without problems.
+- [x] Known UX (not fixable in the block): every coin change (remove + add) makes Shoptet show its own flash message "Položka bola odobratá z košíka." It comes from the server response; the `silent` second argument of `cartShared` does not suppress it.
 - [ ] CORS preflight for `PUT`/`DELETE` with `keepalive` when the page is closed (best effort).
 - [ ] Addon Repository: `npm ci && npm run build -- --env production` is what is run (production origin from `--env production`), a `<style>` element injected by script is accepted (CSP), subfolders/flat layout of `src/footer`, no obfuscation, `--env` accepts only `production` or `development` (anything else fails the build; no `--env` means development).
 - [ ] Item images: that the backend's uploaded images are served from `cdn.myshoptet.com` / `cdn-api.myshoptet.com`

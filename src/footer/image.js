@@ -51,3 +51,43 @@ export function readImage(raw) {
   }
   return image;
 }
+
+// Shoptet serves an image as cuts (detail, big ...): it fits the uploaded image into the fixed frame of the cut
+// (cutWidth x cutHeight, the natural size of the loaded file) without upscaling, centred, and fills the rest of the
+// frame with opaque white. `image.width` / `image.height` are the size of the uploaded image. Returns the rectangle of
+// the uploaded image inside the cut, in pixels of the cut, or null when a size is missing or invalid.
+export function contentRect(image, cutWidth, cutHeight) {
+  const { width, height } = image || {};
+  if (!isSize(width) || !isSize(height) || !(cutWidth > 0) || !(cutHeight > 0)) return null;
+  const scale = Math.min(1, cutWidth / width, cutHeight / height);
+  const w = width * scale;
+  const h = height * scale;
+  return { x: (cutWidth - w) / 2, y: (cutHeight - h) / 2, width: w, height: h };
+}
+
+// Cut pixels left out next to the white frame: the frame edge falls on a whole pixel of the cut (a 260 px image in a
+// 423 px frame starts at 82, not 81.5) and the browser's resampling blends a few cut pixels into one screen pixel.
+const EDGE = 2;
+
+// The part of the cut to show: contentRect without EDGE pixels on each side that borders the white frame (a side
+// without frame keeps all its pixels). Null when there is nothing to crop or nothing would be left.
+export function cropRect(image, cutWidth, cutHeight) {
+  const rect = contentRect(image, cutWidth, cutHeight);
+  if (!rect) return null;
+  const x = rect.x >= 0.25 ? rect.x + EDGE : 0;
+  const y = rect.y >= 0.25 ? rect.y + EDGE : 0;
+  const width = cutWidth - 2 * x;
+  const height = cutHeight - 2 * y;
+  return (x || y) && width > 0 && height > 0 ? { x, y, width, height } : null;
+}
+
+// The largest zoom view.js applies. A very wide or tall uploaded image (800 x 100: about 6.5) would show only a
+// small middle part of itself and grow its box far beyond the coin or service slot; such an image is drawn as before.
+export const MAX_COVER_ZOOM = 2.5;
+
+// The zoom that makes the uploaded image cover a square box in which the whole cut is drawn with object-fit: cover
+// (centred), zoomed around its centre: min(cut sides) / min(crop sides); 1 when there is nothing to crop.
+export function coverZoom(image, cutWidth, cutHeight) {
+  const rect = cropRect(image, cutWidth, cutHeight);
+  return rect ? Math.min(cutWidth, cutHeight) / Math.min(rect.width, rect.height) : 1;
+}

@@ -7,8 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { normalizeConfig } from "../src/footer/config.js";
 import { createPricing, offerFor } from "../src/footer/currency.js";
 import { textsFor } from "../src/footer/i18n.js";
-import { cdnImageUrl, readImage } from "../src/footer/image.js";
+import { MAX_COVER_ZOOM, cdnImageUrl, contentRect, coverZoom, cropRect, readImage } from "../src/footer/image.js";
 import { start } from "../src/footer/init.js";
+import { createLightbox } from "../src/footer/lightbox.js";
 import { createView } from "../src/footer/view.js";
 import { renderScenarios } from "./fixtures/view-scenarios.js";
 import { CONFIG, EUR_CHARGED, GUID, MULTI_CONFIG, cartPage, installFetch, installShoptet, resetDom, setPath, uninstallShoptet } from "./helpers.js";
@@ -317,7 +318,10 @@ describe("view: service images", () => {
     const row = view.root.querySelector('input[data-service="parcelProtection"]').closest("label");
     expect(row.classList.contains("dyska-service--image")).toBe(true);
     const img = row.querySelector("img");
-    expect(img.nextElementSibling.className).toBe("dyska-service-name");
+    // wrapped in a span that clips the zoomed image (data-crop) without clipping the row and its checkbox
+    expect(img.parentNode.className).toBe("dyska-service-media");
+    expect(img.parentNode.parentNode).toBe(row);
+    expect(img.parentNode.nextElementSibling.className).toBe("dyska-service-name");
     expect(img.getAttribute("src")).toBe(`${CDN}/protection-thumb.webp`);
     expect(img.getAttribute("alt")).toBe("");
     expect([img.getAttribute("width"), img.getAttribute("height"), img.getAttribute("loading")]).toEqual(["40", "40", "lazy"]);
@@ -667,6 +671,256 @@ describe("view: gift card thumbnail and lightbox", () => {
   });
 });
 
+// Shoptet cuts fit the uploaded image into a fixed 4:3 frame (detail 423 x 318, big 1024 x 768, measured on a live shop)
+// without upscaling and fill the rest with opaque white; the block shows only the uploaded image.
+describe("cut frames: contentRect / cropRect / coverZoom", () => {
+  const near = (actual, expected) => {
+    expect(Object.keys(actual)).toEqual(Object.keys(expected));
+    for (const name of Object.keys(expected)) expect(actual[name], name).toBeCloseTo(expected[name], 6);
+  };
+
+  it("a square image in a 4:3 cut is centred and not upscaled", () => {
+    // measured: the 260 x 260 default coin in the detail cut covers x 82-341, y 29-288; white around it
+    near(contentRect({ width: 260, height: 260 }, 423, 318), { x: 81.5, y: 29, width: 260, height: 260 });
+    near(contentRect({ width: 260, height: 260 }, 1024, 768), { x: 382, y: 254, width: 260, height: 260 });
+  });
+
+  it("an image larger than the cut is scaled down to fit it", () => {
+    near(contentRect({ width: 2000, height: 2000 }, 423, 318), { x: 52.5, y: 0, width: 318, height: 318 });
+    near(contentRect({ width: 800, height: 600 }, 423, 318), { x: 0, y: 0.375, width: 423, height: 317.25 });
+    near(contentRect({ width: 4000, height: 1000 }, 1024, 768), { x: 0, y: 256, width: 1024, height: 256 });
+  });
+
+  it("a portrait image", () => {
+    near(contentRect({ width: 300, height: 600 }, 423, 318), { x: 132, y: 0, width: 159, height: 318 });
+    near(contentRect({ width: 300, height: 600 }, 1024, 768), { x: 362, y: 84, width: 300, height: 600 });
+  });
+
+  it("missing or invalid sizes give null (the image is drawn as before)", () => {
+    for (const image of [{}, { width: 260 }, { height: 260 }, { width: 0, height: 260 }, { width: 260.5, height: 260 }, { width: "260", height: 260 }, { width: 4001, height: 10 }, null]) {
+      expect(contentRect(image, 423, 318), JSON.stringify(image)).toBeNull();
+    }
+    for (const [w, h] of [[0, 318], [423, 0], [undefined, undefined], [Number.NaN, 318]]) {
+      expect(contentRect({ width: 260, height: 260 }, w, h)).toBeNull();
+    }
+    expect(cropRect({}, 423, 318)).toBeNull();
+    expect(coverZoom({}, 423, 318)).toBe(1);
+    expect(coverZoom({ width: 260, height: 260 }, 0, 0)).toBe(1);
+  });
+
+  it("cropRect leaves out 2 cut pixels on each side that borders the frame, none on the others", () => {
+    near(cropRect({ width: 260, height: 260 }, 423, 318), { x: 83.5, y: 31, width: 256, height: 256 });
+    near(cropRect({ width: 2000, height: 2000 }, 423, 318), { x: 54.5, y: 0, width: 314, height: 318 });
+    // a rounding remainder of a fraction of a pixel still counts as frame
+    near(cropRect({ width: 800, height: 600 }, 423, 318), { x: 0, y: 2.375, width: 423, height: 313.25 });
+    // no frame at all (the cut has the image's own aspect ratio): nothing to crop
+    expect(cropRect({ width: 423, height: 318 }, 423, 318)).toBeNull();
+    expect(cropRect({ width: 1600, height: 1200 }, 1024, 768)).toBeNull();
+    // nothing would be left
+    expect(cropRect({ width: 3, height: 3 }, 423, 318)).toBeNull();
+  });
+
+  it("coverZoom makes the uploaded image cover a square box that shows the cut with object-fit: cover", () => {
+    expect(coverZoom({ width: 260, height: 260 }, 423, 318)).toBeCloseTo(318 / 256, 9);
+    expect(coverZoom({ width: 2000, height: 2000 }, 423, 318)).toBeCloseTo(318 / 314, 9);
+    expect(coverZoom({ width: 300, height: 600 }, 423, 318)).toBeCloseTo(318 / 155, 9);
+    expect(coverZoom({ width: 800, height: 600 }, 423, 318)).toBeCloseTo(318 / 313.25, 9);
+    expect(coverZoom({ width: 423, height: 318 }, 423, 318)).toBe(1);
+    // check against the geometry: the cut drawn with cover in a 58 px box and zoomed around the centre puts the crop
+    // rectangle's shorter side exactly on the box
+    for (const [image, cutW, cutH] of [[{ width: 260, height: 260 }, 423, 318], [{ width: 300, height: 600 }, 423, 318], [{ width: 500, height: 100 }, 423, 318]]) {
+      const rect = cropRect(image, cutW, cutH);
+      const cover = 58 / Math.min(cutW, cutH);
+      const zoom = coverZoom(image, cutW, cutH);
+      expect(Math.min(rect.width, rect.height) * cover * zoom).toBeCloseTo(58, 9);
+      expect(Math.max(rect.width, rect.height) * cover * zoom).toBeGreaterThanOrEqual(58 - 1e-9);
+    }
+  });
+});
+
+describe("cut frames: rendering after the image has loaded", () => {
+  const COIN = { width: 260, height: 260 };
+  const withSizes = (config) => {
+    const raw = withImages(config);
+    raw.carriers.tips = raw.carriers.tips.map((tip) => ({ ...tip, image: { ...tip.image, ...COIN } }));
+    raw.carriers.parcelProtection.image = { ...raw.carriers.parcelProtection.image, width: 300, height: 600 };
+    return raw;
+  };
+  const load = (img, width, height) => {
+    Object.defineProperty(img, "naturalWidth", { configurable: true, value: width });
+    Object.defineProperty(img, "naturalHeight", { configurable: true, value: height });
+    img.dispatchEvent(new Event("load"));
+  };
+
+  it("before the load no image is cropped; images with sizes are hidden (data-pending) so the white frame never flashes", () => {
+    const view = build(withSizes(CONFIG));
+    for (const img of view.root.querySelectorAll("img")) {
+      expect(img.hasAttribute("data-crop")).toBe(false);
+      expect(img.hasAttribute("style")).toBe(false);
+    }
+    // coins and parcel protection have sizes; the card (800 x 600) too; priority shipping has none
+    expect([...view.root.querySelectorAll(".dyska-coin-img")].every((img) => img.hasAttribute("data-pending"))).toBe(true);
+    expect(view.root.querySelector(".dyska-thumb-img").hasAttribute("data-pending")).toBe(true);
+    const services = [...view.root.querySelectorAll(".dyska-service-img")];
+    expect(services.map((img) => img.hasAttribute("data-pending"))).toEqual([true, false]);
+    // without sizes nothing is hidden: the image cannot be cropped and is drawn as before
+    const plain = build(withImages(CONFIG));
+    expect(plain.root.querySelectorAll(".dyska-coin-img[data-pending], .dyska-service-img[data-pending]")).toHaveLength(0);
+  });
+
+  it("the pending state is cleared on load, whether or not the image is cropped, and on error", () => {
+    const view = build(withSizes(CONFIG));
+    const [cropped, unknown, broken] = view.root.querySelectorAll(".dyska-coin-img");
+    load(cropped, 423, 318);
+    expect(cropped.hasAttribute("data-pending")).toBe(false);
+    expect(cropped.hasAttribute("data-crop")).toBe(true);
+    load(unknown, 0, 0);
+    expect(unknown.hasAttribute("data-pending")).toBe(false);
+    expect(unknown.hasAttribute("data-crop")).toBe(false);
+    broken.dispatchEvent(new Event("error"));
+    expect(broken.hasAttribute("data-pending")).toBe(false);
+    expect(broken.hasAttribute("data-crop")).toBe(false);
+    expect(broken.hasAttribute("style")).toBe(false);
+  });
+
+  it("a zoom above MAX_COVER_ZOOM is not applied: a very wide image is drawn as before", () => {
+    // 800 x 100 in the detail cut: 423 x 52.875, cropped to 48.875 px high, zoom 318 / 48.875 = 6.5
+    expect(MAX_COVER_ZOOM).toBe(2.5);
+    expect(coverZoom({ width: 800, height: 100 }, 423, 318)).toBeCloseTo(318 / 48.875, 9);
+    const raw = withImages(CONFIG);
+    raw.carriers.tips[0].image = { ...raw.carriers.tips[0].image, width: 800, height: 100 };
+    raw.carriers.parcelProtection.image = { ...raw.carriers.parcelProtection.image, width: 100, height: 800 };
+    const view = build(raw);
+    for (const img of [view.root.querySelector(".dyska-coin-img"), view.root.querySelector(".dyska-service-img")]) {
+      load(img, 423, 318);
+      expect(img.hasAttribute("data-crop")).toBe(false);
+      expect(img.hasAttribute("style")).toBe(false);
+      expect(img.hasAttribute("data-pending")).toBe(false);
+    }
+    // the portrait 300 x 600 (zoom 2.05) is still below the cap
+    const fine = build(withSizes(CONFIG)).root.querySelector(".dyska-service-img");
+    load(fine, 423, 318);
+    expect(fine.hasAttribute("data-crop")).toBe(true);
+  });
+
+  it("a loaded coin, service and card thumbnail get the zoom that hides the white frame", () => {
+    const view = build(withSizes(CONFIG));
+    const coin = view.root.querySelector(".dyska-coin-img");
+    load(coin, 423, 318);
+    expect(coin.hasAttribute("data-crop")).toBe(true);
+    expect(coin.style.getPropertyValue("--dyska-zoom")).toBe((318 / 256).toFixed(4));
+    const service = view.root.querySelector(".dyska-service-img");
+    load(service, 423, 318);
+    expect(service.style.getPropertyValue("--dyska-zoom")).toBe((318 / 155).toFixed(4));
+    // the card is 800 x 600: its detail cut has a sub-pixel frame at the top and bottom
+    const card = view.root.querySelector(".dyska-thumb-img");
+    load(card, 423, 318);
+    expect(card.style.getPropertyValue("--dyska-zoom")).toBe((318 / 313.25).toFixed(4));
+    // only the variable, no sizes or transforms inline (the stylesheet draws it, see styles.test.js)
+    expect(coin.style.length).toBe(1);
+    // the other coins have not loaded yet
+    expect(view.root.querySelectorAll(".dyska-coin-img[data-crop]")).toHaveLength(1);
+  });
+
+  it("without sizes, or when the cut has no frame, the loaded image is drawn as before", () => {
+    const view = build(withImages(CONFIG));
+    const coin = view.root.querySelector(".dyska-coin-img");
+    load(coin, 423, 318);
+    expect(coin.hasAttribute("data-crop")).toBe(false);
+    expect(coin.hasAttribute("style")).toBe(false);
+    const raw = withImages(CONFIG);
+    raw.carriers.tips[0].image = { ...raw.carriers.tips[0].image, width: 846, height: 636 };
+    const fitting = build(raw).root.querySelector(".dyska-coin-img");
+    load(fitting, 423, 318);
+    expect(fitting.hasAttribute("data-crop")).toBe(false);
+    // natural size unknown (0 x 0)
+    const unknown = build(withSizes(CONFIG)).root.querySelector(".dyska-coin-img");
+    load(unknown, 0, 0);
+    expect(unknown.hasAttribute("data-crop")).toBe(false);
+  });
+
+  it("the lightbox clips the frame of the full image and lets it grow by the frame", () => {
+    const view = build(withImages(CONFIG));
+    view.root.querySelector(".dyska-thumb").click();
+    const picture = lightbox().querySelector("img");
+    expect(picture.hasAttribute("data-crop")).toBe(false);
+    expect(picture.hasAttribute("data-pending")).toBe(true);
+    // 800 x 600 in the big cut 1024 x 768: x 112-911, y 84-683; 2 px less on each side
+    load(picture, 1024, 768);
+    expect(picture.hasAttribute("data-crop")).toBe(true);
+    const vars = ["--dyska-fit-w", "--dyska-fit-h", "--dyska-crop-x", "--dyska-crop-y"].map((name) => picture.style.getPropertyValue(name));
+    expect(vars).toEqual([(1024 / 796).toFixed(4), (768 / 596).toFixed(4), `${((114 / 1024) * 100).toFixed(4)}%`, `${((86 / 768) * 100).toFixed(4)}%`]);
+    // the image keeps its own aspect ratio hint and the dialog keeps working: Esc closes, focus returns
+    expect([picture.getAttribute("width"), picture.getAttribute("height")]).toEqual(["800", "600"]);
+    key("Escape");
+    expect(isOpen()).toBe(false);
+    // reopening the same image keeps the crop (the browser may not fire load again for the same src)
+    view.root.querySelector(".dyska-thumb").click();
+    expect(picture.hasAttribute("data-crop")).toBe(true);
+  });
+
+  it("the lightbox drops the crop of the previous image when another one is opened, and needs sizes", () => {
+    const box = createLightbox({ label: "Kartička", closeLabel: "Zavřít" });
+    const first = readImage(image("card", { width: 800, height: 600 }));
+    const second = readImage(image("other"));
+    box.open(first, null);
+    const picture = lightbox().querySelector("img");
+    load(picture, 1024, 768);
+    expect(picture.hasAttribute("data-crop")).toBe(true);
+    box.close();
+    box.open(second, null);
+    expect(picture.hasAttribute("data-crop")).toBe(false);
+    expect(picture.style.length).toBe(0);
+    load(picture, 1024, 768);
+    expect(picture.hasAttribute("data-crop")).toBe(false);
+    box.destroy();
+  });
+
+  it("the lightbox hides a new image with sizes until its load or error, and keeps one without sizes visible", () => {
+    const box = createLightbox({ label: "Kartička", closeLabel: "Zavřít" });
+    const sized = readImage(image("card", { width: 800, height: 600 }));
+    const other = readImage(image("other", { width: 600, height: 600 }));
+    const plain = readImage(image("plain"));
+    box.open(sized, null);
+    const picture = lightbox().querySelector("img");
+    expect(picture.hasAttribute("data-pending")).toBe(true);
+    load(picture, 1024, 768);
+    expect(picture.hasAttribute("data-pending")).toBe(false);
+    expect(picture.hasAttribute("data-crop")).toBe(true);
+    // reopening the same image: already decided, not hidden again
+    box.close();
+    box.open(sized, null);
+    expect(picture.hasAttribute("data-pending")).toBe(false);
+    // another image: hidden until it fails to load, then shown as before (uncropped)
+    box.close();
+    box.open(other, null);
+    expect(picture.hasAttribute("data-pending")).toBe(true);
+    expect(picture.hasAttribute("data-crop")).toBe(false);
+    picture.dispatchEvent(new Event("error"));
+    expect(picture.hasAttribute("data-pending")).toBe(false);
+    expect(picture.hasAttribute("data-crop")).toBe(false);
+    // without sizes there is nothing to decide: never hidden
+    box.close();
+    box.open(plain, null);
+    expect(picture.hasAttribute("data-pending")).toBe(false);
+    box.destroy();
+  });
+
+  it("the lightbox crops at once, without hiding, a file already loaded under the same URL", () => {
+    const box = createLightbox({ label: "Kartička", closeLabel: "Zavřít" });
+    box.open(readImage(image("card", { width: 800, height: 600 })), null);
+    const picture = lightbox().querySelector("img");
+    load(picture, 1024, 768);
+    Object.defineProperty(picture, "complete", { configurable: true, value: true });
+    box.close();
+    // a new image object (e.g. after a re-render) with the same full URL
+    box.open(readImage(image("card", { width: 800, height: 600 })), null);
+    expect(picture.hasAttribute("data-pending")).toBe(false);
+    expect(picture.hasAttribute("data-crop")).toBe(true);
+    box.destroy();
+  });
+});
+
 describe("backward compatibility: no images", () => {
   it("renders no image, icon, dialog or image class", () => {
     const view = build(CONFIG);
@@ -677,13 +931,16 @@ describe("backward compatibility: no images", () => {
   });
 
   // Markup changes made later on purpose, for the stylesheet (see styles.js): the texts are <div>s instead of <p>s
-  // (template rules such as #content p), and the coin group carries the coin count (data-count, the coin columns).
+  // (template rules such as #content p), the coin group carries the coin count (data-count, the coin columns), and the
+  // default parcel protection hint no longer speaks of insurance (i18n.js).
   const laterMarkup = (html) => {
     const coins = html.split('class="dyska-coin"').length - 1;
     return html
       .replaceAll("<p class=", "<div class=")
       .replaceAll("</p>", "</div>")
-      .replace(/(<div class="dyska-coins" role="group" aria-label="[^"]*")>/, `$1 data-count="${coins}">`);
+      .replace(/(<div class="dyska-coins" role="group" aria-label="[^"]*")>/, `$1 data-count="${coins}">`)
+      .replaceAll("Pojištění zásilky pro případ ztráty nebo poškození.", "Náhrada pro případ ztráty nebo poškození zásilky.")
+      .replaceAll("Poistenie zásielky pre prípad straty alebo poškodenia.", "Náhrada pre prípad straty alebo poškodenia zásielky.");
   };
 
   it("renders exactly the DOM of release 0.4.0 (outerHTML against a fixture captured from commit f9b1b6c)", () => {

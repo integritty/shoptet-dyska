@@ -64,6 +64,39 @@ describe("styles", () => {
     }
   });
 
+  it("loaded item images marked data-crop show only the uploaded image, not the white frame of the cut", () => {
+    // zoomed with the `scale` property (composes with the thumbnail hover transform, which stays a transform)
+    expect(CSS_TEXT).toContain(".dyska-block img[data-crop]{scale:var(--dyska-zoom)}");
+    expect(CSS_TEXT).toContain(".dyska-block .dyska-thumb:hover img.dyska-thumb-img{transform:scale(1.05)}");
+    // coin and service images clip themselves in their unscaled coordinates; the thumbnail button clips its image
+    expect(CSS_TEXT).toContain(".dyska-block img.dyska-coin-img[data-crop]{clip-path:circle(calc(50% / var(--dyska-zoom)))}");
+    expect(CSS_TEXT).toMatch(/\.dyska-block \.dyska-thumb\{[^}]*overflow:hidden/);
+    // `scale` enlarges the painted box (page overflow): every zoomed image has a clipping parent. The coin button and
+    // the service image wrapper use overflow:clip with overflow:hidden as fallback (declared first); the service row
+    // itself is not clipped (the checkbox focus outline stays visible).
+    expect(CSS_TEXT).toMatch(/\.dyska-block \.dyska-coin--image\{[^}]*overflow:hidden;overflow:clip[;}]/);
+    const media = /\.dyska-block \.dyska-service-media\{([^}]*)\}/.exec(CSS_TEXT)[1];
+    for (const part of ["display:block", "grid-row:span 2", "width:40px", "height:40px", "overflow:hidden;overflow:clip", "border-radius:calc(var(--dyska-radius) / 2)"]) {
+      expect(media, part).toContain(part);
+    }
+    expect(CSS_TEXT).not.toMatch(/\.dyska-service(--image)?\{[^}]*overflow/);
+    expect(CSS_TEXT).not.toMatch(/img\.dyska-service-img\{[^}]*grid-row/);
+    // the template's img{transition:all} must not animate the zoom
+    for (const name of ["coin-img", "service-img", "lightbox-img"]) {
+      expect(new RegExp(`img\\.dyska-${name}\\{([^}]*)\\}`).exec(CSS_TEXT)[1], name).toContain("transition:none");
+    }
+    // images with known sizes stay hidden until the load has decided the crop (the box keeps its size)
+    expect(CSS_TEXT).toContain(".dyska-block img[data-pending]{visibility:hidden}");
+    expect(CSS_TEXT).toContain(".dyska-lightbox img.dyska-lightbox-img[data-pending]{visibility:hidden}");
+    // the lightbox image grows by the frame and clips it; the overlay hides what overflows
+    expect(CSS_TEXT).toContain(
+      ".dyska-lightbox img.dyska-lightbox-img[data-crop]{flex:none;max-width:calc(100% * var(--dyska-fit-w));max-height:calc(100% * var(--dyska-fit-h));clip-path:inset(var(--dyska-crop-y) var(--dyska-crop-x) round var(--dyska-radius,8px))}",
+    );
+    expect(/\n\.dyska-lightbox\{([^}]*)\}/.exec(CSS_TEXT)[1]).toContain("overflow:hidden");
+    // every crop rule needs data-crop, so an image that has not loaded (or has no sizes) is drawn as before
+    for (const rule of CSS_TEXT.match(/[^\n}]*(?:--dyska-zoom|--dyska-fit|--dyska-crop)[^\n]*/g)) expect(rule).toMatch(/^[^{]*\[data-crop\]\{/);
+  });
+
   it("icons are drawn with stroke only, from the stylesheet (template svg / path fills cannot override it)", () => {
     expect(CSS_TEXT).toContain(".dyska-block .dyska-thumb-icon,.dyska-block .dyska-thumb-icon *{fill:none;stroke:currentColor;");
     expect(CSS_TEXT).toContain(".dyska-lightbox .dyska-lightbox-close-icon,.dyska-lightbox .dyska-lightbox-close-icon *{fill:none;stroke:currentColor;");

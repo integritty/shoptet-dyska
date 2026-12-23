@@ -10,7 +10,7 @@ import {
 } from "./constants.js";
 import { el, isShown, svg } from "./dom.js";
 import { charCount, cutChars } from "./format.js";
-import { readImage } from "./image.js";
+import { MAX_COVER_ZOOM, coverZoom, readImage } from "./image.js";
 import { createLightbox } from "./lightbox.js";
 
 // Buttons are never `disabled` (that would drop keyboard focus); they carry aria-disabled and ignore clicks instead.
@@ -23,8 +23,13 @@ const imageOf = (item) => (item ? readImage(item.image) : null);
 
 // A decorative image (alt=""): the control next to it carries the text. Fixed size, so the layout does not move while it
 // loads; loading, decoding and referrerpolicy are set before src, because an image starts loading once src is set.
-function itemImage(src, size, className) {
-  return el("img", {
+// The thumb is a Shoptet cut with a white frame around the uploaded image (see contentRect): once it has loaded, the
+// image is zoomed (`scale`, around its centre) so that only the uploaded image covers the square box, and the stylesheet
+// clips it to the box (data-crop). A zoom above MAX_COVER_ZOOM (a very wide or tall uploaded image) is not applied.
+// With the sizes known the image is hidden (data-pending, its box keeps its size) until the load has decided the crop,
+// so the white frame never flashes; after an error it is shown as before. Without the sizes it is drawn as before.
+function itemImage(image, size, className) {
+  const node = el("img", {
     class: className,
     alt: "",
     width: size,
@@ -32,8 +37,19 @@ function itemImage(src, size, className) {
     loading: "lazy",
     decoding: "async",
     referrerpolicy: "no-referrer",
-    src,
+    "data-pending": image.width && image.height ? "" : null,
+    src: image.thumb,
   });
+  node.addEventListener("load", () => {
+    const zoom = coverZoom(image, node.naturalWidth, node.naturalHeight);
+    if (zoom > 1 && zoom <= MAX_COVER_ZOOM) {
+      node.style.setProperty("--dyska-zoom", zoom.toFixed(4));
+      node.setAttribute("data-crop", "");
+    }
+    node.removeAttribute("data-pending");
+  });
+  node.addEventListener("error", () => node.removeAttribute("data-pending"));
+  return node;
 }
 
 // A coin with an image shows it above the amount; the button is still named by the amount (the image is decorative).
@@ -42,7 +58,7 @@ function buildCoin(tip, fmt, onClick) {
   const props = { type: "button", class: image ? "dyska-coin dyska-coin--image" : "dyska-coin", "data-code": tip.code, "aria-pressed": "false" };
   if (!image) return el("button", { ...props, text: fmt(tip.amount), on: { click: onClick } });
   return el("button", { ...props, on: { click: onClick } }, [
-    itemImage(image.thumb, COIN_IMAGE_SIZE, "dyska-coin-img"),
+    itemImage(image, COIN_IMAGE_SIZE, "dyska-coin-img"),
     el("span", { class: "dyska-coin-label", text: fmt(tip.amount) }),
   ]);
 }
@@ -89,7 +105,9 @@ function buildService(key, service, label, hint, fmt, handlers, ui) {
   const image = imageOf(service);
   const row = el("label", { class: image ? "dyska-service dyska-service--image" : "dyska-service" }, [
     input,
-    image ? itemImage(image.thumb, SERVICE_IMAGE_SIZE, "dyska-service-img") : null,
+    // The wrapper clips the zoomed image (data-crop) to its rounded box, so it cannot overflow the row; the row itself
+    // is not clipped, the checkbox focus outline stays visible.
+    image ? el("span", { class: "dyska-service-media" }, [itemImage(image, SERVICE_IMAGE_SIZE, "dyska-service-img")]) : null,
     el("span", { class: "dyska-service-name", text: label }),
     el("span", { class: "dyska-price", text: fmt(service.price) }),
     el("span", { class: "dyska-service-hint", text: hint }),
@@ -165,7 +183,7 @@ function giftHeading(gift, text, fmt, lightbox) {
   const image = imageOf(gift);
   if (!image) return [title, hint];
   const thumb = el("button", { type: "button", class: "dyska-thumb", "aria-label": text.cardZoom, "aria-haspopup": "dialog" }, [
-    itemImage(image.thumb, CARD_THUMB_SIZE, "dyska-thumb-img"),
+    itemImage(image, CARD_THUMB_SIZE, "dyska-thumb-img"),
     zoomIcon(),
   ]);
   thumb.addEventListener("click", () => lightbox.open(image, thumb));

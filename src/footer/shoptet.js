@@ -68,6 +68,14 @@ export function detectPage(pathname, pageType) {
   return "other";
 }
 
+// A price from a data layer cart line as a finite number, otherwise null.
+function readPrice(value) {
+  const price = value === undefined || value === null || value === "" ? NaN : Number(value);
+  return Number.isFinite(price) ? price : null;
+}
+
+const positive = (price) => (price !== null && price > 0 ? price : null);
+
 // Normalised cart lines from the data layer, or null when the cart is not available there.
 export function readCartLines() {
   const cart = readDataLayer("cart");
@@ -76,14 +84,18 @@ export function readCartLines() {
   for (const item of cart) {
     if (!item || typeof item.code !== "string") continue;
     const quantity = Number(item.quantity);
-    const unitPrice = item.priceWithVat === undefined || item.priceWithVat === null ? NaN : Number(item.priceWithVat);
     lines.push({
       code: item.code.toUpperCase(),
       quantity: Number.isFinite(quantity) && quantity > 0 ? quantity : 1,
       itemId: item.itemId === undefined ? undefined : String(item.itemId),
       priceId: item.priceId === undefined ? undefined : String(item.priceId),
-      // Unit price with VAT in major units (10.5 = 10.50), or null when the data layer does not carry it.
-      priceWithVat: Number.isFinite(unitPrice) ? unitPrice : null,
+      // Unit price with VAT in major units (10.5 = 10.50) after discounts (a coupon or a discount rule lowers it), or
+      // null when the data layer does not carry it.
+      priceWithVat: readPrice(item.priceWithVat),
+      // Unit price with VAT in major units before discounts (`priceWithoutDiscount`), or null when not carried. Without
+      // a discount it equals priceWithVat (verified on a live shop); 0 or less is treated as missing, so a placeholder
+      // can never pass or fail the price check in place of priceWithVat.
+      listPrice: positive(readPrice(item.priceWithoutDiscount)),
     });
   }
   return lines;

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { start } from "../src/footer/init.js";
+import { readCartLines } from "../src/footer/shoptet.js";
 import { CONFIG, REF, cartPage, installFetch, installShoptet, resetDom, setPath, uninstallShoptet } from "./helpers.js";
 
 const NORM = { code: "NORM-1", quantity: 1 };
@@ -501,18 +502,105 @@ describe("price check against the announced price", () => {
     await settle();
     expect(cardLine().quantity).toBe(2);
     expect(root().querySelector('[role="alert"]').hidden).toBe(true);
-    shop.data.cart.find((l) => l.code === "DYSKA-CARD").priceWithVat = undefined;
+    const card = shop.data.cart.find((l) => l.code === "DYSKA-CARD");
+    card.priceWithVat = undefined;
+    card.priceWithoutDiscount = undefined;
     root().querySelector('input[data-service="priorityShipping"]').click();
     await settle();
     expect(root().querySelector('[role="alert"]').hidden).toBe(true);
   });
 
-  it("checks the price only for lines with quantity 1 (priceWithVat is not verified to be a unit price)", async () => {
+  it("checks lines with a quantity above 1 too (the data layer prices are unit prices)", async () => {
     await boot({ cart: [NORM, { code: "DYSKA-CARD", quantity: 1 }], wrongPrices: { "DYSKA-CARD": 99 } });
     root().querySelector('.dyska-step[aria-label="Přidat kartičku"]').click();
     await settle();
+    expect(cardLine()).toBeUndefined();
+    expect(alertText()).toBe(textsPrice());
+  });
+
+  it("accepts items a coupon discounts: the price before discounts is compared", async () => {
+    // Measured on a live shop with a 10 % coupon: the 20 Kč tip had priceWithVat 18 and priceWithoutDiscount 20.
+    await boot({ discountedPrices: { "DYSKA-TIP-2000": 18, "DYSKA-PROTECTION": 26.1, "DYSKA-CARD": 36 } });
+    coin("DYSKA-TIP-2000").click();
+    await settle();
+    root().querySelector('input[data-service="parcelProtection"]').click();
+    await settle();
+    root().querySelector('.dyska-step[aria-label="Přidat kartičku"]').click();
+    await settle();
+    root().querySelector('.dyska-step[aria-label="Přidat kartičku"]').click();
+    await settle();
+    expect(shop.data.cart.map((l) => l.code)).toEqual(["NORM-1", "DYSKA-TIP-2000", "DYSKA-PROTECTION", "DYSKA-CARD"]);
     expect(cardLine().quantity).toBe(2);
+    expect(shop.cartShared.removeFromCart).not.toHaveBeenCalled();
     expect(root().querySelector('[role="alert"]').hidden).toBe(true);
+  });
+
+  it("rejects a wrong price before discounts even when the discounted price happens to match", async () => {
+    await boot({ wrongPrices: { "DYSKA-TIP-2000": 25 }, discountedPrices: { "DYSKA-TIP-2000": 20 } });
+    coin("DYSKA-TIP-2000").click();
+    await settle();
+    expect(shop.calls).toEqual(["add:DYSKA-TIP-2000:1", "remove:DYSKA-TIP-2000"]);
+    expect(alertText()).toBe(textsPrice());
+  });
+
+  it("falls back to priceWithVat when the line has no priceWithoutDiscount", async () => {
+    await boot({ noListPrice: true });
+    coin("DYSKA-TIP-2000").click();
+    await settle();
+    expect(tipCodes()).toEqual(["DYSKA-TIP-2000"]);
+    expect(root().querySelector('[role="alert"]').hidden).toBe(true);
+  });
+
+  it("without priceWithoutDiscount a discounted price cannot be told from a wrong one and the item is removed", async () => {
+    await boot({ noListPrice: true, discountedPrices: { "DYSKA-PROTECTION": 26.1 } });
+    root().querySelector('input[data-service="parcelProtection"]').click();
+    await settle();
+    expect(shop.data.cart.map((l) => l.code)).toEqual(["NORM-1"]);
+    expect(alertText()).toBe(textsPrice());
+  });
+
+  it("treats a priceWithoutDiscount of 0 or less as missing and checks priceWithVat instead", async () => {
+    await boot({ listPrices: { "DYSKA-TIP-2000": 0, "DYSKA-PROTECTION": -1 } });
+    coin("DYSKA-TIP-2000").click();
+    await settle();
+    root().querySelector('input[data-service="parcelProtection"]').click();
+    await settle();
+    expect(shop.data.cart.map((l) => l.code)).toEqual(["NORM-1", "DYSKA-TIP-2000", "DYSKA-PROTECTION"]);
+    expect(root().querySelector('[role="alert"]').hidden).toBe(true);
+  });
+
+  it("a priceWithoutDiscount of 0 does not hide a wrong priceWithVat", async () => {
+    await boot({ listPrices: { "DYSKA-TIP-2000": 0 }, wrongPrices: { "DYSKA-TIP-2000": 25 } });
+    coin("DYSKA-TIP-2000").click();
+    await settle();
+    expect(shop.calls).toEqual(["add:DYSKA-TIP-2000:1", "remove:DYSKA-TIP-2000"]);
+    expect(alertText()).toBe(textsPrice());
+  });
+
+  it("a wrong price on an added card removes the whole card line, not just the added card", async () => {
+    await boot({ cart: [NORM, { code: "DYSKA-CARD", quantity: 2 }], wrongPrices: { "DYSKA-CARD": 99 } });
+    root().querySelector('.dyska-step[aria-label="Přidat kartičku"]').click();
+    await settle();
+    expect(cardLine()).toBeUndefined();
+    expect(alertText()).toBe(textsPrice());
+  });
+
+  it("reads both unit prices from the data layer and ignores values that are not numbers", () => {
+    installShoptet().data.cart.push(
+      { code: "dyska-tip-2000", quantity: 2, itemId: 1, priceId: 2, priceWithVat: "18", priceWithoutDiscount: 20 },
+      { code: "DYSKA-CARD", quantity: 1, priceWithVat: 40, priceWithoutDiscount: "n/a" },
+      { code: "DYSKA-PROTECTION", quantity: 1, priceWithVat: null, priceWithoutDiscount: "" },
+      { code: "DYSKA-PRIORITY", quantity: 1, priceWithVat: 15, priceWithoutDiscount: 0 },
+      { code: "DYSKA-TIP-1000", quantity: 1, priceWithVat: 10, priceWithoutDiscount: "-10" },
+    );
+    expect(readCartLines()).toEqual([
+      { code: "DYSKA-TIP-2000", quantity: 2, itemId: "1", priceId: "2", priceWithVat: 18, listPrice: 20 },
+      { code: "DYSKA-CARD", quantity: 1, itemId: undefined, priceId: undefined, priceWithVat: 40, listPrice: null },
+      { code: "DYSKA-PROTECTION", quantity: 1, itemId: undefined, priceId: undefined, priceWithVat: null, listPrice: null },
+      // 0 or less is no price before discounts
+      { code: "DYSKA-PRIORITY", quantity: 1, itemId: undefined, priceId: undefined, priceWithVat: 15, listPrice: null },
+      { code: "DYSKA-TIP-1000", quantity: 1, itemId: undefined, priceId: undefined, priceWithVat: 10, listPrice: null },
+    ]);
   });
 
   it("a wrong price on the replacement coin leaves the old tip in place", async () => {

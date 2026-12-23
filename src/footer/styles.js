@@ -62,6 +62,16 @@ const coinRules = Array.from({ length: COIN_COUNT_MAX }, (_, i) => [i + 1, coinT
 // Template rules with an id selector (#content p, #content h3, #content label) beat the block's class rules, so the
 // texts are <div>s, not <p>s, and the block's own headings (h2, h3) and labels (service rows, note labels) get
 // margin:0, text-transform:none and letter-spacing:normal as !important; their other properties are not !important.
+// Item images are Shoptet cuts with a white frame around the uploaded image: once loaded, view.js / lightbox.js mark
+// them data-crop and set the zoom / crop variables, and the rules below show only the uploaded image (see contentRect).
+// The zoom is the `scale` property, so it composes with the thumbnail hover transform. `scale` grows the image's
+// painted box, which would count as overflow (page scroll), so every zoomed image has a clipping parent: the coin
+// button (overflow:clip, hidden as fallback; the coin image also clips itself to a circle with clip-path in its own,
+// unscaled coordinates, hence the division by the zoom), the service image wrapper (rounded) and the thumbnail button.
+// The parents clip only their content, never their own focus outline. The lightbox clips the frame away and lets the
+// image outgrow the overlay by the frame (overflow:hidden on the overlay). data-pending hides an image with known
+// sizes until its load has decided the crop (its box keeps its size). The item images have transition:none, so a
+// template rule such as img{transition:all} cannot animate the zoom.
 // SVG icons get fill and stroke here, not as attributes, so template rules for svg / path cannot fill them.
 // The card lightbox lives in <body>, outside .dyska-block, and has its own rules (.dyska-lightbox); see lightbox.js.
 export const CSS_TEXT = `
@@ -82,8 +92,8 @@ ${coinRules}
 .dyska-block .dyska-coin:hover{background:var(--dyska-surface)}
 .dyska-block .dyska-coin[aria-pressed="true"]{border-color:var(--dyska-accent);background:var(--dyska-surface);box-shadow:inset 0 0 0 1px var(--dyska-accent)}
 .dyska-block .dyska-coin[aria-pressed="true"]::before{content:"\\2713\\00a0"}
-.dyska-block .dyska-coin--image{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:8px}
-.dyska-block img.dyska-coin-img{display:block;flex:none;width:58px !important;height:58px !important;min-width:0;max-width:none;min-height:0;max-height:none;margin:0;padding:0;border:0;border-radius:50%;object-fit:cover}
+.dyska-block .dyska-coin--image{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:8px;overflow:hidden;overflow:clip}
+.dyska-block img.dyska-coin-img{display:block;flex:none;width:58px !important;height:58px !important;min-width:0;max-width:none;min-height:0;max-height:none;margin:0;padding:0;border:0;border-radius:50%;object-fit:cover;transition:none}
 .dyska-block .dyska-coin--image[aria-pressed="true"]::before{content:none}
 .dyska-block .dyska-coin--image[aria-pressed="true"] .dyska-coin-label::before{content:"\\2713\\00a0"}
 .dyska-block .dyska-coin--image[aria-pressed="true"]::after{content:"\\2665";content:"\\2665" / "";position:absolute;top:4px;right:6px;color:var(--dyska-accent);font-size:.9em;line-height:1}
@@ -94,13 +104,17 @@ ${coinRules}
 .dyska-block .dyska-service-hint{grid-column:2;opacity:.8;font-size:.9em}
 .dyska-block .dyska-service--image{grid-template-columns:auto 40px 1fr auto}
 .dyska-block .dyska-service--image .dyska-service-hint{grid-column:3}
-.dyska-block img.dyska-service-img{display:block;grid-row:span 2;width:40px !important;height:40px !important;min-width:0;max-width:none;min-height:0;max-height:none;margin:0;padding:0;border:0;border-radius:calc(var(--dyska-radius) / 2);object-fit:cover}
+.dyska-block .dyska-service-media{display:block;grid-row:span 2;width:40px;height:40px;margin:0;padding:0;overflow:hidden;overflow:clip;border-radius:calc(var(--dyska-radius) / 2)}
+.dyska-block img.dyska-service-img{display:block;width:40px !important;height:40px !important;min-width:0;max-width:none;min-height:0;max-height:none;margin:0;padding:0;border:0;border-radius:calc(var(--dyska-radius) / 2);object-fit:cover;transition:none}
 .dyska-block .dyska-price{white-space:nowrap;font-weight:600}
 .dyska-block .dyska-gift-head{display:grid;grid-template-columns:92px 1fr;gap:12px;align-items:center}
 .dyska-block .dyska-gift-text{display:grid;gap:6px;min-width:0}
 .dyska-block .dyska-thumb{appearance:none;position:relative;display:block;width:92px;height:92px;margin:0;padding:0;overflow:hidden;font:inherit;color:inherit;background:transparent;border:1px solid var(--dyska-border);border-radius:var(--dyska-radius);box-shadow:none;cursor:zoom-in}
 .dyska-block img.dyska-thumb-img{display:block;width:100% !important;height:100% !important;min-width:0;max-width:none;min-height:0;max-height:none;margin:0;padding:0;border:0;object-fit:cover;transition:transform .2s}
 .dyska-block .dyska-thumb:hover img.dyska-thumb-img{transform:scale(1.05)}
+.dyska-block img[data-pending]{visibility:hidden}
+.dyska-block img[data-crop]{scale:var(--dyska-zoom)}
+.dyska-block img.dyska-coin-img[data-crop]{clip-path:circle(calc(50% / var(--dyska-zoom)))}
 .dyska-block .dyska-thumb-icon{position:absolute;right:4px;bottom:4px;display:block;width:24px;height:24px;padding:4px;border-radius:50%;background:rgba(0,0,0,.6);color:#fff}
 .dyska-block .dyska-thumb-icon,.dyska-block .dyska-thumb-icon *{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
 .dyska-block .dyska-stepper{display:flex;align-items:center;gap:12px}
@@ -118,10 +132,12 @@ ${coinRules}
 .dyska-block .dyska-link{padding:4px 0;border:0;text-decoration:underline}
 .dyska-block[data-busy="true"] .dyska-card{opacity:.7}
 .dyska-block :focus-visible{outline:2px solid var(--dyska-accent);outline-offset:2px}
-.dyska-lightbox{position:fixed;top:0;left:0;inset:0;z-index:2147483647;overscroll-behavior:contain;box-sizing:border-box;display:flex;align-items:center;justify-content:center;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:56px 16px 16px;border:0;background:rgba(0,0,0,.8);color:#fff;font:inherit;animation:dyska-fade .15s ease-out}
+.dyska-lightbox{position:fixed;top:0;left:0;inset:0;z-index:2147483647;overscroll-behavior:contain;box-sizing:border-box;display:flex;align-items:center;justify-content:center;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:56px 16px 16px;overflow:hidden;border:0;background:rgba(0,0,0,.8);color:#fff;font:inherit;animation:dyska-fade .15s ease-out}
 .dyska-lightbox:not([open]){display:none !important}
 .dyska-lightbox::backdrop{background:transparent}
-.dyska-lightbox img.dyska-lightbox-img{display:block;width:auto;height:auto;min-width:0;max-width:100%;min-height:0;max-height:100%;margin:0;padding:0;border:0;border-radius:var(--dyska-radius,8px);object-fit:contain;cursor:default}
+.dyska-lightbox img.dyska-lightbox-img{display:block;width:auto;height:auto;min-width:0;max-width:100%;min-height:0;max-height:100%;margin:0;padding:0;border:0;border-radius:var(--dyska-radius,8px);object-fit:contain;cursor:default;transition:none}
+.dyska-lightbox img.dyska-lightbox-img[data-pending]{visibility:hidden}
+.dyska-lightbox img.dyska-lightbox-img[data-crop]{flex:none;max-width:calc(100% * var(--dyska-fit-w));max-height:calc(100% * var(--dyska-fit-h));clip-path:inset(var(--dyska-crop-y) var(--dyska-crop-x) round var(--dyska-radius,8px))}
 .dyska-lightbox .dyska-lightbox-close{appearance:none;position:absolute;top:8px;right:8px;display:flex;align-items:center;justify-content:center;width:44px;height:44px;margin:0;padding:0;font:inherit;line-height:1;color:#fff;text-transform:none;background:rgba(0,0,0,.6);border:2px solid rgba(255,255,255,.8);border-radius:50%;box-shadow:none;cursor:pointer}
 .dyska-lightbox .dyska-lightbox-close:focus-visible{outline:2px solid #fff;outline-offset:2px}
 .dyska-lightbox .dyska-lightbox-close-icon{display:block;flex:none;width:20px;height:20px;margin:0}

@@ -1,4 +1,26 @@
 import { el, isShown, svg } from "./dom.js";
+import { cropRect } from "./image.js";
+
+const CROP_VARS = ["--dyska-fit-w", "--dyska-fit-h", "--dyska-crop-x", "--dyska-crop-y"];
+
+// The full image is a Shoptet cut with a white frame around the uploaded image (see contentRect). Once it has loaded,
+// the stylesheet (data-crop) clips the frame away (clip-path inset by --dyska-crop-x / -y) and lets the image grow by
+// the frame (max size times --dyska-fit-w / -h), so the uploaded image alone fits the viewport; the frame overflows
+// the overlay invisibly and clicks on it reach the backdrop. Without sizes it is drawn as before.
+function cropPicture(picture, image) {
+  const cutWidth = picture.naturalWidth;
+  const cutHeight = picture.naturalHeight;
+  const rect = image && cropRect(image, cutWidth, cutHeight);
+  if (!rect) return;
+  const values = [cutWidth / rect.width, cutHeight / rect.height, (rect.x / cutWidth) * 100, (rect.y / cutHeight) * 100];
+  CROP_VARS.forEach((name, i) => picture.style.setProperty(name, `${values[i].toFixed(4)}${i > 1 ? "%" : ""}`));
+  picture.setAttribute("data-crop", "");
+}
+
+function uncropPicture(picture) {
+  for (const name of CROP_VARS) picture.style.removeProperty(name);
+  picture.removeAttribute("data-crop");
+}
 
 // Locks the page scroll behind the dialog on the root element (<html>): overflow hidden, and the width of the
 // scrollbar that goes away is added to its right padding, so the page does not shift sideways. Returns the function
@@ -97,6 +119,7 @@ export function createLightbox({ label, closeLabel, decorate, focusFallback }) {
   let active = false;
   let opener = null;
   let unlockScroll = null;
+  let shown = null;
 
   // The close button is the only focusable element, so Tab and Shift+Tab keep the focus on it.
   function onKey(event) {
@@ -120,14 +143,31 @@ export function createLightbox({ label, closeLabel, decorate, focusFallback }) {
     if (!dialog) {
       dialog = buildDialog(label, closeLabel, () => close());
       if (decorate) decorate(dialog.node);
+      const { picture } = dialog;
+      picture.addEventListener("load", () => {
+        cropPicture(picture, shown);
+        picture.removeAttribute("data-pending");
+      });
+      picture.addEventListener("error", () => picture.removeAttribute("data-pending"));
     }
-    // The size of the full image as attributes (the browser's intrinsic size hint). The dialog is a fixed overlay, so
-    // nothing on the page moves while the image loads; referrerpolicy is already set before src.
+    // The size of the uploaded image as attributes (the browser's aspect ratio hint until the cut has loaded). The
+    // dialog is a fixed overlay, so nothing on the page moves while the image loads; referrerpolicy is already set
+    // before src. A different image drops the crop of the previous one; with sizes it is hidden (data-pending) until
+    // its load has decided the crop, so the white frame never flashes, and shown as before after an error. A file that
+    // is already loaded under the same URL is cropped at once (the browser need not fire load again).
+    const { picture } = dialog;
     for (const key of ["width", "height"]) {
-      if (image[key]) dialog.picture.setAttribute(key, String(image[key]));
-      else dialog.picture.removeAttribute(key);
+      if (image[key]) picture.setAttribute(key, String(image[key]));
+      else picture.removeAttribute(key);
     }
-    dialog.picture.setAttribute("src", image.full);
+    if (shown !== image) {
+      uncropPicture(picture);
+      picture.removeAttribute("data-pending");
+      if (picture.getAttribute("src") === image.full && picture.complete && picture.naturalWidth > 0) cropPicture(picture, image);
+      else if (image.width && image.height) picture.setAttribute("data-pending", "");
+    }
+    shown = image;
+    picture.setAttribute("src", image.full);
     active = true;
     opener = from || null;
     unlockScroll = lockScroll();
@@ -159,6 +199,7 @@ export function createLightbox({ label, closeLabel, decorate, focusFallback }) {
       close();
       if (dialog) dialog.node.remove();
       dialog = null;
+      shown = null;
     },
   };
 }
