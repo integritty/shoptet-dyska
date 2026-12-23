@@ -57,6 +57,15 @@ export function getLanguage() {
   return lang ? lang.toLowerCase().slice(0, 2) : "cs";
 }
 
+// Shoptet's own modal: `shoptet.modal.open(options)` passes the options to `$.colorbox` (the dialog the storefront
+// opens its own images in). Null when the page has no such function (an unusual page or template); read on every use,
+// so nothing is cached from before Shoptet set it up.
+export function shoptetModal() {
+  const shop = window.shoptet;
+  const modal = shop && shop.modal;
+  return modal && typeof modal.open === "function" ? modal : null;
+}
+
 // Returns "cart", "step1", "step2", "thankyou" or "other". The cart is recognised by its path or by pageType "cart"
 // (a Slovak store of a Multishop project also uses /kosik/ with pageType "cart").
 export function detectPage(pathname, pageType) {

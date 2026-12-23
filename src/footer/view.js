@@ -9,9 +9,9 @@ import {
   SERVICE_IMAGE_SIZE,
 } from "./constants.js";
 import { el, isShown, svg } from "./dom.js";
-import { charCount, cutChars } from "./format.js";
+import { charCount, cutChars, escapeHtml } from "./format.js";
 import { MAX_COVER_ZOOM, coverZoom, readImage } from "./image.js";
-import { createLightbox } from "./lightbox.js";
+import { shoptetModal } from "./shoptet.js";
 
 // Buttons are never `disabled` (that would drop keyboard focus); they carry aria-disabled and ignore clicks instead.
 const isDisabled = (node) => node.getAttribute("aria-disabled") === "true";
@@ -164,7 +164,7 @@ function buildNote(index, total, maxLength, text, handlers) {
   return { wrap, textarea, counter, label };
 }
 
-// Magnifier icon of the card thumbnail, decorative (the button is named by its aria-label). Fill and stroke come from
+// Magnifier icon of the card thumbnail, decorative (the link is named by its aria-label). Fill and stroke come from
 // the stylesheet, where template rules for svg cannot override them.
 function zoomIcon() {
   return svg("svg", { class: "dyska-thumb-icon", viewBox: "0 0 24 24", width: 16, height: 16, "aria-hidden": "true", focusable: "false" }, [
@@ -173,24 +173,91 @@ function zoomIcon() {
   ]);
 }
 
+// Where the focus goes when Shoptet's modal closes and the thumbnail is gone or no longer rendered: the block heading
+// when the merchant set one, otherwise the block itself. tabindex="-1" is added only for this and removed again on
+// blur, so the block DOM is otherwise unchanged. Nothing happens when the block itself is not rendered.
+function focusBlock(root) {
+  const target = [root.querySelector(".dyska-block-title"), root].find(isShown);
+  if (!target) return;
+  if (!target.hasAttribute("tabindex")) {
+    target.setAttribute("tabindex", "-1");
+    target.addEventListener("blur", () => target.removeAttribute("tabindex"), { once: true });
+  }
+  target.focus({ preventScroll: true });
+}
+
+// The size limits Shoptet opens its own images with (`shoptet.modal.config.maxWidth` / `maxHeight`, "98%" / "95%" on
+// the storefront), so the card image opens the same way. A missing config or a value that is not a non-empty string
+// falls back to "95%".
+const MODAL_SIZE_FALLBACK = "95%";
+function modalSize(modal, key) {
+  let value;
+  try {
+    const config = modal.config;
+    value = config && typeof config === "object" ? config[key] : undefined;
+  } catch {
+    value = undefined;
+  }
+  return typeof value === "string" && value.trim() !== "" ? value : MODAL_SIZE_FALLBACK;
+}
+
+// Opens the full card image in Shoptet's own modal (colorbox), like the storefront's other images. The modal shows
+// the `big` cut as it is, white frame included. `title` is the caption, which colorbox inserts as HTML: the card title
+// (a merchant text) is escaped. `onClosed` returns the focus to the thumbnail (or, when it is no longer rendered, to the
+// block, see focusBlock), because a modal opened through `shoptet.modal.open` has no element of its own to return it
+// to; preventScroll keeps the page where the visitor left it. Only a plain primary click opens the modal: another
+// button, a click with a modifier key, a page without the modal or a modal that fails to open leave the click to the
+// link (the full image opens in a new tab).
+function openCardImage(event, image, title, thumb, root) {
+  if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  const modal = shoptetModal();
+  if (!modal) return;
+  try {
+    modal.open({
+      href: image.full,
+      photo: true,
+      title: escapeHtml(title),
+      maxWidth: modalSize(modal, "maxWidth"),
+      maxHeight: modalSize(modal, "maxHeight"),
+      onClosed: () => {
+        if (isShown(thumb)) thumb.focus({ preventScroll: true });
+        else focusBlock(root());
+      },
+    });
+  } catch {
+    return;
+  }
+  event.preventDefault();
+}
+
 // Card title and hint, with the card thumbnail in front of them when the card has an image. Without an image they stay
-// direct children of the card section, as before images existed.
+// direct children of the card section, as before images existed. The thumbnail is a link to the full image (a real
+// control that always does something, like the storefront's own enlargeable images): the click opens Shoptet's modal,
+// and without the modal the link itself opens the image in a new tab.
 const GIFT_TITLE_ID = "dyska-gift-title";
 
-function giftHeading(gift, text, fmt, lightbox) {
+function giftHeading(gift, text, fmt, root) {
   const title = el("h3", { class: "dyska-title", id: GIFT_TITLE_ID, text: `${text.giftTitle} (${fmt(gift.price)})` });
   const hint = el("div", { class: "dyska-hint", text: text.giftHint });
   const image = imageOf(gift);
   if (!image) return [title, hint];
-  const thumb = el("button", { type: "button", class: "dyska-thumb", "aria-label": text.cardZoom, "aria-haspopup": "dialog" }, [
-    itemImage(image, CARD_THUMB_SIZE, "dyska-thumb-img"),
-    zoomIcon(),
-  ]);
-  thumb.addEventListener("click", () => lightbox.open(image, thumb));
+  const thumb = el(
+    "a",
+    {
+      class: "dyska-thumb",
+      href: image.full,
+      target: "_blank",
+      rel: "noopener noreferrer",
+      "aria-label": text.cardZoom,
+      "aria-haspopup": shoptetModal() ? "dialog" : null,
+    },
+    [itemImage(image, CARD_THUMB_SIZE, "dyska-thumb-img"), zoomIcon()],
+  );
+  thumb.addEventListener("click", (event) => openCardImage(event, image, text.giftTitle, thumb, root));
   return [el("div", { class: "dyska-gift-head" }, [thumb, el("div", { class: "dyska-gift-text" }, [title, hint])])];
 }
 
-function buildGift(config, text, fmt, handlers, ui, lightbox) {
+function buildGift(config, text, fmt, handlers, ui, root) {
   const gift = config.giftCard;
   const max = gift.allowMultiple ? MAX_CARDS : 1;
   const count = el("output", { class: "dyska-count", "aria-live": "polite", text: "0" });
@@ -208,7 +275,7 @@ function buildGift(config, text, fmt, handlers, ui, lightbox) {
   more.addEventListener("click", () => request(more, current + 1));
   const fields = [];
   const section = el("section", { class: "dyska-card dyska-gift", "aria-labelledby": GIFT_TITLE_ID }, [
-    ...giftHeading(gift, text, fmt, lightbox),
+    ...giftHeading(gift, text, fmt, root),
     el("div", { class: "dyska-stepper", role: "group", "aria-label": text.cardCount }, [less, count, more]),
     notes,
   ]);
@@ -277,36 +344,17 @@ function applyAppearance(root, appearance) {
   }
 }
 
-// Where the focus goes when the lightbox closes and its thumbnail is gone or no longer rendered: the block heading when
-// the merchant set one, otherwise the block itself. tabindex="-1" is added only for this and removed again on blur, so
-// the block DOM is otherwise unchanged. Nothing happens when the block itself is not rendered.
-function focusBlock(root) {
-  const target = [root.querySelector(".dyska-block-title"), root].find(isShown);
-  if (!target) return;
-  if (!target.hasAttribute("tabindex")) {
-    target.setAttribute("tabindex", "-1");
-    target.addEventListener("blur", () => target.removeAttribute("tabindex"), { once: true });
-  }
-  target.focus();
-}
-
 // Builds the block with DOM APIs only. Texts are <div>s, not <p>s: template rules such as `#content p { margin }` would
 // beat the block's own rules (see styles.js). `update(state)` reflects the cart; it never changes the cart itself.
-// `destroy()` removes the block and the card lightbox (which lives in <body>, see createLightbox).
+// `destroy()` removes the block.
 export function createView({ config, text, fmt, handlers }) {
   const error = el("div", { class: "dyska-error", role: "alert", hidden: true });
   const ui = { busy: false };
   const parts = [];
-  const lightbox = createLightbox({
-    label: text.giftTitle,
-    closeLabel: text.close,
-    decorate: (node) => applyAppearance(node, config.appearance),
-    focusFallback: () => focusBlock(root),
-  });
   if (config.tips.length > 0) parts.push(buildTip(config, text, fmt, handlers, ui));
   const services = buildServices(config, text, fmt, handlers, ui);
   if (services) parts.push(services);
-  if (config.giftCard) parts.push(buildGift(config, text, fmt, handlers, ui, lightbox));
+  if (config.giftCard) parts.push(buildGift(config, text, fmt, handlers, ui, () => root));
   const orphans = buildOrphans(text, handlers, ui);
   // The region is named by the visible heading when the merchant filled it in, otherwise by the default label.
   const nameAttr = text.blockTitle ? { "aria-labelledby": BLOCK_TITLE_ID } : { "aria-label": text.blockLabel };
@@ -327,13 +375,9 @@ export function createView({ config, text, fmt, handlers }) {
       orphans.update(state);
       error.textContent = state.error ? (state.error === "price" ? text.priceError : text.error) : "";
       error.hidden = !state.error;
-      // A hidden block hides the thumbnail too: do not leave the page locked behind an open lightbox.
-      if (root.hidden) lightbox.close();
     },
     destroy() {
-      // The block goes first, so closing the lightbox does not move the focus back into a removed block.
       root.remove();
-      lightbox.destroy();
     },
   };
 }

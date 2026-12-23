@@ -59,7 +59,7 @@ describe("styles", () => {
       expect(rule.match(/!important/g)).toHaveLength(2);
     }
     const reduced = /@media \(prefers-reduced-motion:reduce\)\{(.*)\}\n/.exec(CSS_TEXT)[1];
-    for (const selector of [".dyska-coin{transition:none}", ".dyska-thumb-img{transition:none}", ".dyska-lightbox{animation:none}"]) {
+    for (const selector of [".dyska-coin{transition:none}", ".dyska-thumb-img{transition:none}"]) {
       expect(reduced).toContain(selector);
     }
   });
@@ -68,7 +68,7 @@ describe("styles", () => {
     // zoomed with the `scale` property (composes with the thumbnail hover transform, which stays a transform)
     expect(CSS_TEXT).toContain(".dyska-block img[data-crop]{scale:var(--dyska-zoom)}");
     expect(CSS_TEXT).toContain(".dyska-block .dyska-thumb:hover img.dyska-thumb-img{transform:scale(1.05)}");
-    // coin and service images clip themselves in their unscaled coordinates; the thumbnail button clips its image
+    // coin and service images clip themselves in their unscaled coordinates; the thumbnail link clips its image
     expect(CSS_TEXT).toContain(".dyska-block img.dyska-coin-img[data-crop]{clip-path:circle(calc(50% / var(--dyska-zoom)))}");
     expect(CSS_TEXT).toMatch(/\.dyska-block \.dyska-thumb\{[^}]*overflow:hidden/);
     // `scale` enlarges the painted box (page overflow): every zoomed image has a clipping parent. The coin button and
@@ -82,43 +82,30 @@ describe("styles", () => {
     expect(CSS_TEXT).not.toMatch(/\.dyska-service(--image)?\{[^}]*overflow/);
     expect(CSS_TEXT).not.toMatch(/img\.dyska-service-img\{[^}]*grid-row/);
     // the template's img{transition:all} must not animate the zoom
-    for (const name of ["coin-img", "service-img", "lightbox-img"]) {
+    for (const name of ["coin-img", "service-img"]) {
       expect(new RegExp(`img\\.dyska-${name}\\{([^}]*)\\}`).exec(CSS_TEXT)[1], name).toContain("transition:none");
     }
     // images with known sizes stay hidden until the load has decided the crop (the box keeps its size)
     expect(CSS_TEXT).toContain(".dyska-block img[data-pending]{visibility:hidden}");
-    expect(CSS_TEXT).toContain(".dyska-lightbox img.dyska-lightbox-img[data-pending]{visibility:hidden}");
-    // the lightbox image grows by the frame and clips it; the overlay hides what overflows
-    expect(CSS_TEXT).toContain(
-      ".dyska-lightbox img.dyska-lightbox-img[data-crop]{flex:none;max-width:calc(100% * var(--dyska-fit-w));max-height:calc(100% * var(--dyska-fit-h));clip-path:inset(var(--dyska-crop-y) var(--dyska-crop-x) round var(--dyska-radius,8px))}",
-    );
-    expect(/\n\.dyska-lightbox\{([^}]*)\}/.exec(CSS_TEXT)[1]).toContain("overflow:hidden");
     // every crop rule needs data-crop, so an image that has not loaded (or has no sizes) is drawn as before
-    for (const rule of CSS_TEXT.match(/[^\n}]*(?:--dyska-zoom|--dyska-fit|--dyska-crop)[^\n]*/g)) expect(rule).toMatch(/^[^{]*\[data-crop\]\{/);
+    for (const rule of CSS_TEXT.match(/[^\n}]*--dyska-zoom[^\n]*/g)) expect(rule).toMatch(/^[^{]*\[data-crop\]\{/);
+  });
+
+  it("has no rules for an own modal: the enlarged card image is shown by Shoptet's modal", () => {
+    for (const leftover of ["lightbox", "dialog", "@keyframes", "animation", "--dyska-fit", "--dyska-crop", "z-index"]) {
+      expect(CSS_TEXT, leftover).not.toContain(leftover);
+    }
+    // every rule is scoped to the block
+    for (const line of CSS_TEXT.trim().split("\n")) expect(line, line).toMatch(/^(\.dyska-block|@media)/);
+  });
+
+  it("the thumbnail link looks like the former button: no underline, zoom cursor, clipped image", () => {
+    const rule = /\.dyska-block \.dyska-thumb\{([^}]*)\}/.exec(CSS_TEXT)[1];
+    for (const part of ["display:block", "text-decoration:none", "overflow:hidden", "cursor:zoom-in", "color:inherit"]) expect(rule, part).toContain(part);
   });
 
   it("icons are drawn with stroke only, from the stylesheet (template svg / path fills cannot override it)", () => {
     expect(CSS_TEXT).toContain(".dyska-block .dyska-thumb-icon,.dyska-block .dyska-thumb-icon *{fill:none;stroke:currentColor;");
-    expect(CSS_TEXT).toContain(".dyska-lightbox .dyska-lightbox-close-icon,.dyska-lightbox .dyska-lightbox-close-icon *{fill:none;stroke:currentColor;");
-  });
-
-  it("the lightbox is on top of everything and keeps scrolling to itself", () => {
-    const rule = /\n\.dyska-lightbox\{([^}]*)\}/.exec(CSS_TEXT)[1];
-    expect(rule).toContain("z-index:2147483647");
-    expect(rule).toContain("overscroll-behavior:contain");
-  });
-
-  it("a closed lightbox is not displayed (the rule is !important against template dialog styles)", () => {
-    expect(CSS_TEXT).toContain(".dyska-lightbox:not([open]){display:none !important}");
-    const style = document.createElement("style");
-    style.textContent = CSS_TEXT;
-    document.head.appendChild(style);
-    const dialog = document.createElement("dialog");
-    dialog.className = "dyska-lightbox";
-    document.body.appendChild(dialog);
-    expect(getComputedStyle(dialog).display).toBe("none");
-    dialog.setAttribute("open", "");
-    expect(getComputedStyle(dialog).display).toBe("flex");
   });
 
   it("hidden elements are not displayed once the stylesheet is in the document", () => {

@@ -14,7 +14,6 @@ const CS = {
   giftTitle: "Dárková kartička",
   giftHint: "Ke každé kartičce můžete připsat věnování.",
   cardZoom: "Zvětšit náhled kartičky",
-  close: "Zavřít",
   cardCount: "Počet kartiček",
   cardMore: "Přidat kartičku",
   cardLess: "Ubrat kartičku",
@@ -42,7 +41,6 @@ const SK = {
   giftTitle: "Darčeková kartička",
   giftHint: "Ku každej kartičke môžete pripísať venovanie.",
   cardZoom: "Zväčšiť náhľad kartičky",
-  close: "Zavrieť",
   cardCount: "Počet kartičiek",
   cardMore: "Pridať kartičku",
   cardLess: "Ubrať kartičku",
@@ -55,7 +53,7 @@ const SK = {
 };
 
 // Config text key -> key in the language table (the config names differ for three of them). Keys that are not listed
-// here (labels of controls such as cardZoom and close) cannot be overridden by the merchant.
+// here (labels of controls such as cardZoom) cannot be overridden by the merchant.
 const OVERRIDE_KEYS = {
   blockTitle: "blockTitle",
   blockSubtitle: "blockSubtitle",

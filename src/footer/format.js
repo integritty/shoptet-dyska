@@ -64,6 +64,14 @@ export function cutChars(text, max) {
   return Array.from(text).slice(0, Math.max(0, max)).join("");
 }
 
+const HTML_ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+
+// Plain text for an API that inserts its argument as HTML (the colorbox `title` of Shoptet's modal): every character
+// with a meaning in HTML is replaced by its entity, so the text is shown as typed and never parsed as markup.
+export function escapeHtml(text) {
+  return String(text).replace(/[&<>"']/g, (ch) => HTML_ESCAPES[ch]);
+}
+
 // Cuts to at most `units` UTF-16 units (what a textarea maxlength and String#length count) on a code point boundary.
 function cutUnits(text, units) {
   let out = "";

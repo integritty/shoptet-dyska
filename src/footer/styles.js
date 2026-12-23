@@ -62,18 +62,18 @@ const coinRules = Array.from({ length: COIN_COUNT_MAX }, (_, i) => [i + 1, coinT
 // Template rules with an id selector (#content p, #content h3, #content label) beat the block's class rules, so the
 // texts are <div>s, not <p>s, and the block's own headings (h2, h3) and labels (service rows, note labels) get
 // margin:0, text-transform:none and letter-spacing:normal as !important; their other properties are not !important.
-// Item images are Shoptet cuts with a white frame around the uploaded image: once loaded, view.js / lightbox.js mark
-// them data-crop and set the zoom / crop variables, and the rules below show only the uploaded image (see contentRect).
+// Item images are Shoptet cuts with a white frame around the uploaded image: once loaded, view.js marks them data-crop
+// and sets the zoom variable, and the rules below show only the uploaded image (see contentRect).
 // The zoom is the `scale` property, so it composes with the thumbnail hover transform. `scale` grows the image's
 // painted box, which would count as overflow (page scroll), so every zoomed image has a clipping parent: the coin
 // button (overflow:clip, hidden as fallback; the coin image also clips itself to a circle with clip-path in its own,
-// unscaled coordinates, hence the division by the zoom), the service image wrapper (rounded) and the thumbnail button.
-// The parents clip only their content, never their own focus outline. The lightbox clips the frame away and lets the
-// image outgrow the overlay by the frame (overflow:hidden on the overlay). data-pending hides an image with known
-// sizes until its load has decided the crop (its box keeps its size). The item images have transition:none, so a
+// unscaled coordinates, hence the division by the zoom), the service image wrapper (rounded) and the thumbnail link.
+// The parents clip only their content, never their own focus outline. data-pending hides an image with known sizes
+// until its load has decided the crop (its box keeps its size). The item images have transition:none, so a
 // template rule such as img{transition:all} cannot animate the zoom.
 // SVG icons get fill and stroke here, not as attributes, so template rules for svg / path cannot fill them.
-// The card lightbox lives in <body>, outside .dyska-block, and has its own rules (.dyska-lightbox); see lightbox.js.
+// The card thumbnail is a link (<a>): it resets text-decoration as well. The enlarged card image is shown by Shoptet's
+// own modal (colorbox) with the storefront's styles, so the block has no rules for it.
 export const CSS_TEXT = `
 .dyska-block{--dyska-accent:currentColor;--dyska-border:rgba(128,128,128,.45);--dyska-surface:rgba(128,128,128,.12);--dyska-radius:8px;box-sizing:border-box;display:grid;gap:16px;margin:24px 0;font:inherit;font-size:max(1em,14px);color:inherit;text-align:left;text-transform:none;letter-spacing:normal}
 .dyska-block *,.dyska-block *::before,.dyska-block *::after{box-sizing:border-box}
@@ -109,7 +109,7 @@ ${coinRules}
 .dyska-block .dyska-price{white-space:nowrap;font-weight:600}
 .dyska-block .dyska-gift-head{display:grid;grid-template-columns:92px 1fr;gap:12px;align-items:center}
 .dyska-block .dyska-gift-text{display:grid;gap:6px;min-width:0}
-.dyska-block .dyska-thumb{appearance:none;position:relative;display:block;width:92px;height:92px;margin:0;padding:0;overflow:hidden;font:inherit;color:inherit;background:transparent;border:1px solid var(--dyska-border);border-radius:var(--dyska-radius);box-shadow:none;cursor:zoom-in}
+.dyska-block .dyska-thumb{position:relative;display:block;width:92px;height:92px;margin:0;padding:0;overflow:hidden;font:inherit;color:inherit;text-decoration:none;background:transparent;border:1px solid var(--dyska-border);border-radius:var(--dyska-radius);box-shadow:none;cursor:zoom-in}
 .dyska-block img.dyska-thumb-img{display:block;width:100% !important;height:100% !important;min-width:0;max-width:none;min-height:0;max-height:none;margin:0;padding:0;border:0;object-fit:cover;transition:transform .2s}
 .dyska-block .dyska-thumb:hover img.dyska-thumb-img{transform:scale(1.05)}
 .dyska-block img[data-pending]{visibility:hidden}
@@ -132,18 +132,7 @@ ${coinRules}
 .dyska-block .dyska-link{padding:4px 0;border:0;text-decoration:underline}
 .dyska-block[data-busy="true"] .dyska-card{opacity:.7}
 .dyska-block :focus-visible{outline:2px solid var(--dyska-accent);outline-offset:2px}
-.dyska-lightbox{position:fixed;top:0;left:0;inset:0;z-index:2147483647;overscroll-behavior:contain;box-sizing:border-box;display:flex;align-items:center;justify-content:center;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:56px 16px 16px;overflow:hidden;border:0;background:rgba(0,0,0,.8);color:#fff;font:inherit;animation:dyska-fade .15s ease-out}
-.dyska-lightbox:not([open]){display:none !important}
-.dyska-lightbox::backdrop{background:transparent}
-.dyska-lightbox img.dyska-lightbox-img{display:block;width:auto;height:auto;min-width:0;max-width:100%;min-height:0;max-height:100%;margin:0;padding:0;border:0;border-radius:var(--dyska-radius,8px);object-fit:contain;cursor:default;transition:none}
-.dyska-lightbox img.dyska-lightbox-img[data-pending]{visibility:hidden}
-.dyska-lightbox img.dyska-lightbox-img[data-crop]{flex:none;max-width:calc(100% * var(--dyska-fit-w));max-height:calc(100% * var(--dyska-fit-h));clip-path:inset(var(--dyska-crop-y) var(--dyska-crop-x) round var(--dyska-radius,8px))}
-.dyska-lightbox .dyska-lightbox-close{appearance:none;position:absolute;top:8px;right:8px;display:flex;align-items:center;justify-content:center;width:44px;height:44px;margin:0;padding:0;font:inherit;line-height:1;color:#fff;text-transform:none;background:rgba(0,0,0,.6);border:2px solid rgba(255,255,255,.8);border-radius:50%;box-shadow:none;cursor:pointer}
-.dyska-lightbox .dyska-lightbox-close:focus-visible{outline:2px solid #fff;outline-offset:2px}
-.dyska-lightbox .dyska-lightbox-close-icon{display:block;flex:none;width:20px;height:20px;margin:0}
-.dyska-lightbox .dyska-lightbox-close-icon,.dyska-lightbox .dyska-lightbox-close-icon *{fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round}
-@keyframes dyska-fade{from{opacity:0}}
-@media (prefers-reduced-motion:reduce){.dyska-block .dyska-coin{transition:none}.dyska-block img.dyska-thumb-img{transition:none}.dyska-block .dyska-thumb:hover img.dyska-thumb-img{transform:none}.dyska-lightbox{animation:none}}
+@media (prefers-reduced-motion:reduce){.dyska-block .dyska-coin{transition:none}.dyska-block img.dyska-thumb-img{transition:none}.dyska-block .dyska-thumb:hover img.dyska-thumb-img{transform:none}}
 @media (max-width:479px){.dyska-block .dyska-card{padding:12px}.dyska-block .dyska-service{grid-template-columns:auto 1fr}.dyska-block .dyska-service .dyska-price{grid-column:2}.dyska-block .dyska-service--image{grid-template-columns:auto 40px 1fr}.dyska-block .dyska-service--image .dyska-price{grid-column:3}}
 `;
 

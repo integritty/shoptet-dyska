@@ -23,10 +23,11 @@ Source files are `.js` only (the Shoptet linter reads nothing else), comments ar
 | Module | Role |
 | --- | --- |
 | `init.js` | idempotent start (marker attribute on `<html>`), page detection, event wiring |
+| `shoptet.js` | data layer access, page detection, Shoptet's own modal (`shoptet.modal`) |
 | `config.js`, `api.js` | public config and notes requests: timeout, `response.ok`, never throws |
 | `block.js`, `actions.js`, `cart-steps.js`, `cart-ops.js` | serialised cart changes through `shoptet.cartShared`, data layer as the source of truth, price check, rollback |
 | `view.js`, `styles.js`, `dom.js`, `i18n.js` | DOM built with `createElement`/`textContent`, CSS injected as a `<style>` element, CS/SK texts |
-| `image.js`, `lightbox.js` | item image validation (Shoptet CDN only), the modal lightbox of the gift card image |
+| `image.js` | item image validation (Shoptet CDN only), where the uploaded image lies in a Shoptet cut (white-frame crop) |
 | `notes.js` | gift texts: sessionStorage state, debounced and serialised `PUT`/`DELETE` |
 | `checkout.js` | step 2 of the order: writes the gift fragment into `textarea#remark` |
 | `format.js` | price formatting (`Intl.NumberFormat`), text sanitising, `#remark` format shared with the backend |
@@ -185,10 +186,8 @@ still offered:
   Other areas of the CDN (`/prj/...`, `/addons/...`, `/usr/<host>/user/documents/...`) are refused. A query string is
   kept (cache busting). The normalised URL (`url.href`) is used. `javascript:`, `data:`, `blob:` and `http:` are refused.
 - `width` / `height` (the size of the **uploaded** image, e.g. 260 x 260 for the default coins) are optional: absent or
-  `null`, or an integer 1-4000; any other value drops the image. They are set as attributes of the lightbox image (the
-  browser's aspect ratio hint until the image has loaded); they do not reserve space before the image loads (the
-  lightbox image is sized `auto` within the viewport), which does not matter because the lightbox is a fixed overlay and
-  nothing on the page moves. They are also what the white frame of the cuts is cropped by (below). Other fields are ignored.
+  `null`, or an integer 1-4000; any other value drops the image. They are what the white frame of the cuts is cropped
+  by (below). Other fields are ignored.
 
 **White frame of the cuts.** `thumb` is the `detail` cut and `full` the `big` cut. Shoptet makes a cut by fitting the
 uploaded image into a fixed 4:3 frame (detail 423 x 318, big 1024 x 768) without upscaling, centred, and fills the rest
@@ -205,18 +204,18 @@ side that borders the frame (whole-pixel placement, resampling), and the image g
   change the layout box, but the enlarged painted box would count as overflow (a horizontal page scroll on a narrow
   screen), so every zoomed image sits in a clipping parent: the coin button (`overflow: clip`, `hidden` as fallback; the
   coin image also clips itself to a circle with `clip-path`), a `<span class="dyska-service-media">` around the service
-  image (rounded, `overflow: clip`; the service row itself is not clipped) and the thumbnail button (`overflow: hidden`).
+  image (rounded, `overflow: clip`; the service row itself is not clipped) and the thumbnail link (`overflow: hidden`).
   A parent's overflow clips its content, not its own focus outline. The box sizes stay fixed, so the layout does not move;
   the only DOM change is the service image wrapper. The coin and service images have `transition: none`, so a template
   rule such as `img { transition: all }` cannot animate the zoom.
-- lightbox: `clip-path: inset(...)` cuts the frame away (with the corner radius) and the maximum size grows by the frame
-  (`--dyska-fit-w` / `-h`), so the uploaded image alone fits the viewport (not upscaled beyond its own size); the
-  transparent frame area overflows the overlay (`overflow: hidden`) and a click on it closes like a click on the backdrop.
-  Another image drops the crop until it has loaded itself (a file already loaded under the same URL is cropped at once).
+- enlarged card image: **not cropped**. It is shown by Shoptet's own modal (colorbox, see "Gift card" below), which
+  displays the `big` cut as it is, so the uploaded image appears with Shoptet's white frame around it (letterboxed in
+  white on every side where its aspect ratio differs from 4:3, or where it is smaller than 1024 x 768). This is known
+  and accepted: the modal is the storefront's, the block does not style it.
 
 With `width` / `height` known, an image is hidden (`data-pending`, `visibility: hidden`; its box keeps its size, so
 nothing moves) until its `load` event has set the crop or decided against it, so the white frame never flashes before
-the crop; the same holds for the lightbox image while a new image loads. After an `error` it is shown as before. Without
+the crop. After an `error` it is shown as before. Without
 `width` / `height`, when the natural size is unknown, when the cut has no frame (the uploaded image has the cut's aspect
 ratio) or when the zoom would exceed the cap, the loaded image is drawn as before (whole cut, `object-fit`). Browsers
 without the `scale` property (Chrome < 104, Safari < 14.1, Firefox < 72) draw the coin image smaller within its box but
@@ -235,29 +234,37 @@ while they load):
   with images. The selected coin keeps the check mark and gets a small decorative heart badge.
 - **Services:** a 40 px image (`alt=""`, lazy) before the name, in every currency.
 - **Gift card:** a 92 x 92 thumbnail (`object-fit: cover`, `--dyska-radius`) in front of the card title and hint, as a
-  button "Zvětšit náhled kartičky" / "Zväčšiť náhľad kartičky" with a magnifier icon (SVG built with `createElementNS`,
-  `aria-hidden`). It opens a lightbox with the `full` image: a `<dialog>` opened with `showModal()` where the browser has
-  it, otherwise the same element with `role="dialog" aria-modal="true"` (fixed, `z-index: 2147483647`). The dialog is
-  named by the card title (`aria-label`) and the image has `alt=""`, so the name is read once (the image is the only
-  content and carries no other information). Closed by the close button ("Zavřít" / "Zavrieť", an SVG cross), Esc and a
-  click outside the image; a press that starts on the image and is released on the backdrop (a drag) does not close.
-  A late native `close` event (browsers fire it asynchronously) does not close a lightbox that was opened again meanwhile.
-  Focus moves to the close button on open and stays inside while open. On close it returns to the thumbnail; when the
-  thumbnail is no longer in the document or not rendered, it goes to the block heading (merchant title) or the block
-  itself, which get `tabindex="-1"` only for that focus (removed on blur). The page scroll is locked on `<html>`
-  (`overflow: hidden`, plus the scrollbar width added to `padding-right` when there is a scrollbar) and the lightbox has
-  `overscroll-behavior: contain`; on close each property gets its previous inline value (with priority) back, but only
-  if it still holds the value the block set (a change the template made meanwhile is kept). One lightbox element per
-  block, created on the first open and appended to `<body>`; `destroy()` removes it. The two control labels are not
-  merchant texts (they cannot be overridden through `texts`).
+  link to the `full` image (`<a href target="_blank" rel="noopener noreferrer">`, like the storefront's own enlargeable
+  images) named "Zvětšit náhled kartičky" / "Zväčšiť náhľad kartičky" (`aria-label`; not a merchant text, it cannot be
+  overridden through `texts`), with a magnifier icon (SVG built with `createElementNS`, `aria-hidden`). A click opens
+  the image in **Shoptet's own modal**: `shoptet.modal.open({ href: full, photo: true, title, maxWidth, maxHeight,
+  onClosed })`, which Shoptet hands to `$.colorbox`, so the image opens like the other images in the shop, with the
+  storefront's styles, focus handling, Esc / overlay close and scroll behaviour. `maxWidth` / `maxHeight` are read from
+  `shoptet.modal.config` at the click, the limits Shoptet opens its own images with (`98%` / `95%` on the storefront);
+  a missing config or a value that is not a non-empty string falls back to `95%` each. Colorbox loads the full
+  image itself (with the page as referrer, like the storefront's own images; the URL is the validated CDN URL). Only
+  documented colorbox options are passed. `title` (the visible caption) is the card title (`giftTitle`, possibly a merchant text) with
+  `& < > " '` escaped (`escapeHtml` in `format.js`), because colorbox inserts the title as HTML. The enlarged image's
+  `alt` is not the block's: Shoptet's colorbox patch takes it from the opener (`data-alt` or the `alt` of an `<img>`
+  inside it), so with `shoptet.modal.open` it gets Shoptet's generic "image without description" text; the visible
+  caption is the card title. This is known and accepted (the block does not override colorbox's `createImg`).
+  `onClosed` moves the focus back to the thumbnail if it is still rendered, otherwise to the block heading (when the
+  merchant set one) or the block itself (`tabindex="-1"` added only for that focus and removed on blur; nothing when the
+  block is not rendered), always with `preventScroll`: colorbox returns the focus to the element it was opened from, and
+  a modal opened through `shoptet.modal.open` has none. `shoptet.modal` is read from `window.shoptet` at render time
+  (`aria-haspopup="dialog"` only when it exists) and again at every click. **Fallback:** without `shoptet.modal.open`
+  (an unusual page or template), when it throws, for a click with another mouse button than the primary one, or for a
+  click with a modifier key (Ctrl / Cmd / Shift / Alt), the click is not cancelled and the link opens the full image in a new tab; the thumbnail is therefore always a real control that
+  does something. The block adds no element, listener or style outside its own root for this; hiding or destroying the
+  block never closes a Shoptet modal (it could be another script's).
 
 Template overrides: template rules with an id selector (`#content p`, `#content h3`, `#content img` ...) beat the block's
 class rules, so `!important` is used selectively, only where such a rule would break the block's layout or legibility:
 
 - **Images:** image rules use `img.dyska-...` selectors and set display, size, min/max size, margin, padding, border
   and `object-fit` explicitly. Only `width` and `height` of the coin, service and thumbnail images are `!important` (a
-  template `img` rule would otherwise push the image out of its fixed slot). The crop rules (`scale`, `clip-path`, the
-  lightbox `max-width` / `max-height` under `data-crop`) are not `!important`; a template id-selector rule that sets
+  template `img` rule would otherwise push the image out of its fixed slot). The crop rules (`scale`, `clip-path` under
+  `data-crop`) are not `!important`; a template id-selector rule that sets
   `scale`, `clip-path` or `transform-origin` on `img` inside the cart would break the crop (none is known).
 - **Headings and labels:** the block's own headings (`h2.dyska-block-title`, `h3.dyska-title`) and labels (service rows
   `label.dyska-service`, note labels) get `margin: 0`, `text-transform: none` and `letter-spacing: normal` as
@@ -277,8 +284,9 @@ class rules, so `!important` is used selectively, only where such a rule would b
   `!important`; to change the coin columns, it needs at least the specificity of the per-count rules (0,3,0), e.g.
   `.dyska-block .dyska-coins[data-count="4"]`.
 
-Icon `fill`/`stroke` are set in the stylesheet (`.dyska-thumb-icon`, `.dyska-lightbox-close-icon` and their children),
-not as SVG attributes, so template `svg` / `path` rules cannot fill them.
+Icon `fill`/`stroke` are set in the stylesheet (`.dyska-thumb-icon` and its children), not as SVG attributes, so
+template `svg` / `path` rules cannot fill them. The thumbnail link resets `text-decoration` and `color` like the other
+controls; a template rule with an id selector on `a` (`#content a:hover { ... }`) can still reach it.
 
 Coin grid: coins are at least 84 px wide with an 8 px gap. The generic rule (`repeat(auto-fit, minmax(84px, 1fr))`, as
 many columns as fit) never overflows but can leave one coin alone on the last row (4 coins at 268-359 px: 3 + 1). The
@@ -289,7 +297,8 @@ function of the container width in the min track size, so it follows the block's
 queries. Below the narrowest of those widths (and for 1-3 or more than 8 coins) the generic rule applies; only 3 and 5
 coins below 268 px and 7 coins below 360 px can still end with a single coin.
 
-Transitions (thumbnail hover, lightbox fade-in) are switched off for `prefers-reduced-motion: reduce`.
+Transitions (coin background, thumbnail hover zoom) are switched off for `prefers-reduced-motion: reduce`. Every rule of
+the stylesheet is scoped to `.dyska-block`; the enlarged card image has no rules of the block (it is Shoptet's modal).
 
 ## Multishop
 
@@ -380,7 +389,15 @@ exercised against a live storefront. Checked items (`[x]`) were verified on the 
 - [ ] Addon Repository: `npm ci && npm run build -- --env production` is what is run (production origin from `--env production`), a `<style>` element injected by script is accepted (CSP), subfolders/flat layout of `src/footer`, no obfuscation, `--env` accepts only `production` or `development` (anything else fails the build; no `--env` means development).
 - [ ] Item images: that the backend's uploaded images are served from `cdn.myshoptet.com` / `cdn-api.myshoptet.com`
   under `/usr/<shop host>/user/shop/<size>/<file>` (storefront product images verified on `cdn.myshoptet.com`; the
-  block refuses anything else), the lightbox and the coin tiles on the template matrix (z-index of the
-  fallback path, sticky headers), and native `<dialog>` behaviour (Esc, focus return) in Safari and Firefox.
+  block refuses anything else) and the coin tiles on the template matrix.
+- [x] Shoptet's colorbox defaults: Shoptet sets `opacity: .65`, `maxWidth: "98%"`, `initialWidth: 700`,
+  `initialHeight: 480` and the prev / next / close texts, and opens its own images with `shoptet.modal.config.maxWidth`
+  (`98%`) and `maxHeight` (`95%`); the block passes the same `maxWidth` / `maxHeight` from `shoptet.modal.config`.
+- [ ] Card image in Shoptet's modal: on `/kosik/` `shoptet.modal.open` exists and opens the `big` cut as a photo (colorbox
+  loaded on the cart page) and fits it on a phone; the caption (`title`) looks right in the
+  template, and an escaped title (`&`, `"`) shows as typed; Esc, overlay click and the close button work and `onClosed`
+  returns the focus to the thumbnail (keyboard: Enter on the thumbnail, then Esc); the colorbox dialog is above sticky
+  headers; no global Shoptet handler intercepts the click on the thumbnail link; the fallback (new tab) on a page
+  without `shoptet.modal`.
 - [ ] Backend: the public config now carries `currency` / `baseCurrency`, `currencies`, the optional `appearance` / `texts` customisation, and accepts `channel` / `lang`; the built-in default texts exist in Czech and Slovak only.
 - [ ] The backend fallback for the dedication text only reads a remark that starts with the gift label, so the unmarked fragment is written first. With a marker the fragment follows the customer's text (the `ref` marker is used, so the fallback only matters when the stored note expired). The fallback takes the whole remark as the gift text, including the customer's own lines below the fragment.

@@ -9,7 +9,6 @@ import { createPricing, offerFor } from "../src/footer/currency.js";
 import { textsFor } from "../src/footer/i18n.js";
 import { MAX_COVER_ZOOM, cdnImageUrl, contentRect, coverZoom, cropRect, readImage } from "../src/footer/image.js";
 import { start } from "../src/footer/init.js";
-import { createLightbox } from "../src/footer/lightbox.js";
 import { createView } from "../src/footer/view.js";
 import { renderScenarios } from "./fixtures/view-scenarios.js";
 import { CONFIG, EUR_CHARGED, GUID, MULTI_CONFIG, cartPage, installFetch, installShoptet, resetDom, setPath, uninstallShoptet } from "./helpers.js";
@@ -53,23 +52,12 @@ function build(raw, language = "cs", rawConfig = false) {
   return view;
 }
 
-const lightboxes = () => document.querySelectorAll(".dyska-lightbox");
-const lightbox = () => document.querySelector(".dyska-lightbox");
-const isOpen = () => Boolean(lightbox()) && lightbox().hasAttribute("open");
-const key = (name, options) => {
-  const event = new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...options });
-  document.activeElement.dispatchEvent(event);
-  return event;
-};
-
 const root = document.documentElement;
 
 afterEach(() => {
   for (const view of views.splice(0)) view.destroy();
   document.body.textContent = "";
-  document.body.removeAttribute("style");
   root.removeAttribute("style");
-  delete root.clientWidth;
 });
 
 describe("cdnImageUrl / readImage: only the shop file area of the Shoptet CDN", () => {
@@ -329,13 +317,26 @@ describe("view: service images", () => {
   });
 });
 
-describe("view: gift card thumbnail and lightbox", () => {
+describe("view: gift card thumbnail and Shoptet's modal", () => {
   const thumb = (view) => view.root.querySelector(".dyska-thumb");
-  const closeButton = () => lightbox().querySelector(".dyska-lightbox-close");
 
   // jsdom has no layout (offsetParent is always null): here an element is rendered when it is connected and not inside
   // a [hidden] element, which is what the block's own stylesheet does.
   let offsetParent;
+  // What happened to each click once the block's handler had run; the default action (jsdom cannot navigate) is
+  // cancelled afterwards, at the document.
+  let clicks;
+  const recordClick = (event) => {
+    clicks.push(event.defaultPrevented);
+    event.preventDefault();
+  };
+  // Shoptet's modal as the storefront has it: shoptet.modal.open(options) hands the options to $.colorbox, and
+  // shoptet.modal.config holds the sizes Shoptet opens its own images with.
+  const STOREFRONT_CONFIG = { opacity: 0.65, maxWidth: "98%", maxHeight: "95%", initialWidth: 700, initialHeight: 480 };
+  const installModal = (open = vi.fn(), config = STOREFRONT_CONFIG) => {
+    globalThis.shoptet = { modal: { open, close: vi.fn(), config } };
+    return globalThis.shoptet.modal;
+  };
   beforeEach(() => {
     offsetParent = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetParent");
     Object.defineProperty(HTMLElement.prototype, "offsetParent", {
@@ -344,21 +345,29 @@ describe("view: gift card thumbnail and lightbox", () => {
         return this.isConnected && !this.closest("[hidden]") ? document.body : null;
       },
     });
+    clicks = [];
+    document.addEventListener("click", recordClick);
   });
   afterEach(() => {
     Object.defineProperty(HTMLElement.prototype, "offsetParent", offsetParent);
+    document.removeEventListener("click", recordClick);
+    delete globalThis.shoptet;
   });
 
-  it("shows a 92x92 thumbnail button with a magnifier next to the title and hint", () => {
+  it("shows a 92x92 thumbnail link to the full image with a magnifier next to the title and hint", () => {
+    installModal();
     const view = build(withImages(CONFIG));
-    const button = thumb(view);
-    expect(button.type).toBe("button");
-    expect(button.getAttribute("aria-label")).toBe("Zvětšit náhled kartičky");
-    expect(button.getAttribute("aria-haspopup")).toBe("dialog");
-    const img = button.querySelector("img");
+    const link = thumb(view);
+    expect(link.tagName).toBe("A");
+    expect(link.getAttribute("href")).toBe(`${CDN}/card.webp`);
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(link.getAttribute("aria-label")).toBe("Zvětšit náhled kartičky");
+    expect(link.getAttribute("aria-haspopup")).toBe("dialog");
+    const img = link.querySelector("img");
     expect([img.getAttribute("alt"), img.getAttribute("width"), img.getAttribute("height")]).toEqual(["", "92", "92"]);
     expect(img.getAttribute("src")).toBe(`${CDN}/card-thumb.webp`);
-    const icon = button.querySelector("svg");
+    const icon = link.querySelector("svg");
     expect(icon.namespaceURI).toBe("http://www.w3.org/2000/svg");
     expect(icon.getAttribute("aria-hidden")).toBe("true");
     expect(icon.getAttribute("focusable")).toBe("false");
@@ -370,297 +379,234 @@ describe("view: gift card thumbnail and lightbox", () => {
     expect(document.getElementById("dyska-gift-title")).not.toBeNull();
   });
 
-  it("uses Slovak labels in a Slovak store", () => {
-    const view = build(withImages(CONFIG), "sk");
-    expect(thumb(view).getAttribute("aria-label")).toBe("Zväčšiť náhľad kartičky");
-    thumb(view).click();
-    expect(closeButton().getAttribute("aria-label")).toBe("Zavrieť");
-    expect(lightbox().getAttribute("aria-label")).toBe("Darčeková kartička");
-  });
-
-  it("the control labels cannot be overridden by merchant texts", () => {
-    const raw = { ...withImages(CONFIG), texts: { cardZoom: "<b>x</b>", close: "Pryč" } };
-    expect(normalizeConfig(raw).texts).toEqual({});
-    const view = build(raw);
-    expect(thumb(view).getAttribute("aria-label")).toBe("Zvětšit náhled kartičky");
-  });
-
-  it("creates no lightbox before the first open", () => {
-    build(withImages(CONFIG));
-    expect(lightboxes()).toHaveLength(0);
-  });
-
-  it("opens a modal dialog with the full image, moves focus to the close button and locks the page scroll", () => {
-    root.style.setProperty("overflow", "auto");
+  it("a click opens the full image in shoptet.modal.open (photo, caption, Shoptet's own size limits) instead of the link", () => {
+    const modal = installModal();
     const view = build(withImages(CONFIG));
     thumb(view).click();
-    const box = lightbox();
-    expect(isOpen()).toBe(true);
-    expect(box.parentNode).toBe(document.body);
-    expect(box.getAttribute("role")).toBe("dialog");
-    expect(box.getAttribute("aria-modal")).toBe("true");
-    // named once: by the dialog; the image is its only content and does not repeat the name
-    expect(box.getAttribute("aria-label")).toBe("Dárková kartička");
-    const img = box.querySelector("img");
-    expect(img.getAttribute("src")).toBe(`${CDN}/card.webp`);
-    expect(img.getAttribute("alt")).toBe("");
-    expect([img.getAttribute("width"), img.getAttribute("height")]).toEqual(["800", "600"]);
-    expect(img.getAttribute("referrerpolicy")).toBe("no-referrer");
-    const close = closeButton();
-    expect(close.getAttribute("aria-label")).toBe("Zavřít");
-    expect(close.type).toBe("button");
-    expect(close.textContent).toBe("");
-    const icon = close.querySelector("svg");
-    expect([icon.namespaceURI, icon.getAttribute("aria-hidden"), icon.getAttribute("focusable")]).toEqual(["http://www.w3.org/2000/svg", "true", "false"]);
-    expect(document.activeElement).toBe(close);
-    expect(root.style.getPropertyValue("overflow")).toBe("hidden");
-    expect(document.body.style.getPropertyValue("overflow")).toBe("");
-    close.click();
-    expect(isOpen()).toBe(false);
-    expect(root.style.getPropertyValue("overflow")).toBe("auto");
-    expect(document.activeElement).toBe(thumb(view));
+    expect(modal.open).toHaveBeenCalledTimes(1);
+    const [options] = modal.open.mock.calls[0];
+    expect(options).toEqual({
+      href: `${CDN}/card.webp`,
+      photo: true,
+      title: "Dárková kartička",
+      maxWidth: "98%",
+      maxHeight: "95%",
+      onClosed: expect.any(Function),
+    });
+    // called as a method of shoptet.modal
+    expect(modal.open.mock.contexts[0]).toBe(modal);
+    expect(clicks).toEqual([true]);
+    // the block adds nothing of its own to the page: no dialog, no scroll lock, no listeners that would need cleaning up
+    expect(document.querySelectorAll("dialog, [role=dialog]")).toHaveLength(0);
+    expect([...document.body.children]).toEqual([view.root]);
+    expect(root.hasAttribute("style")).toBe(false);
   });
 
-  it("closes on Esc and returns focus to the thumbnail (the block gets no tabindex)", () => {
+  it("takes the size limits from shoptet.modal.config, falling back to 95% for each", () => {
+    const throwing = {
+      get maxWidth() {
+        throw new Error("no");
+      },
+    };
+    const cases = [
+      [{ maxWidth: "90%", maxHeight: "80%" }, ["90%", "80%"]],
+      [{ maxWidth: "90%" }, ["90%", "95%"]],
+      [undefined, ["95%", "95%"]],
+      [null, ["95%", "95%"]],
+      ["98%", ["95%", "95%"]],
+      [{ maxWidth: "", maxHeight: 500 }, ["95%", "95%"]],
+      [throwing, ["95%", "95%"]],
+    ];
+    for (const [index, [config, expected]] of cases.entries()) {
+      // set up directly: installModal would put the storefront config in place of undefined
+      const modal = { open: vi.fn(), config };
+      globalThis.shoptet = { modal };
+      const view = build(withImages(CONFIG));
+      thumb(view).click();
+      const [options] = modal.open.mock.calls[0];
+      expect([options.maxWidth, options.maxHeight], `case ${index}`).toEqual(expected);
+    }
+    // a config that throws on access does not stop the modal
+    const modal = installModal(vi.fn());
+    Object.defineProperty(modal, "config", {
+      get() {
+        throw new Error("no");
+      },
+    });
+    clicks = [];
     const view = build(withImages(CONFIG));
     thumb(view).click();
-    const event = key("Escape");
-    expect(event.defaultPrevented).toBe(true);
-    expect(isOpen()).toBe(false);
+    expect([modal.open.mock.calls[0][0].maxWidth, modal.open.mock.calls[0][0].maxHeight]).toEqual(["95%", "95%"]);
+    expect(clicks).toEqual([true]);
+  });
+
+  it("reads shoptet.modal at the click, not only when the block was built", () => {
+    const view = build(withImages(CONFIG));
+    expect(thumb(view).hasAttribute("aria-haspopup")).toBe(false);
+    const modal = installModal();
+    thumb(view).click();
+    expect(modal.open).toHaveBeenCalledTimes(1);
+    expect(clicks).toEqual([true]);
+  });
+
+  it("on close, colorbox's onClosed returns the focus to the thumbnail while it is rendered", () => {
+    const modal = installModal();
+    const view = build(withImages(CONFIG));
+    thumb(view).click();
+    const { onClosed } = modal.open.mock.calls[0][0];
+    document.body.focus();
+    const focus = vi.spyOn(thumb(view), "focus");
+    onClosed();
     expect(document.activeElement).toBe(thumb(view));
+    // the page is not scrolled to the thumbnail
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
     expect(view.root.hasAttribute("tabindex")).toBe(false);
-    expect(root.style.getPropertyValue("overflow")).toBe("");
+    // a hidden block: the focus is not moved into it
+    thumb(view).blur();
+    view.update({ ...STATE, unavailable: true });
+    onClosed();
+    expect(document.activeElement).not.toBe(thumb(view));
+    // hiding the block never closes a Shoptet modal (it may be someone else's)
+    expect(modal.close).not.toHaveBeenCalled();
   });
 
-  it("closes on a click outside the image, but not on the image itself", () => {
+  it("on close, the focus goes to the block when the thumbnail is no longer in the document", () => {
+    const modal = installModal();
     const view = build(withImages(CONFIG));
-    thumb(view).click();
-    lightbox().querySelector("img").click();
-    expect(isOpen()).toBe(true);
-    lightbox().click();
-    expect(isOpen()).toBe(false);
-    expect(document.activeElement).toBe(thumb(view));
-  });
-
-  it("a press that starts on the image and ends on the backdrop (a drag) does not close", () => {
-    const view = build(withImages(CONFIG));
-    thumb(view).click();
-    const down = (target) => target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-    down(lightbox().querySelector("img"));
-    // the browser sends the click of such a drag to the common ancestor, the dialog
-    lightbox().click();
-    expect(isOpen()).toBe(true);
-    // a later click is judged on its own press again
-    down(lightbox());
-    lightbox().click();
-    expect(isOpen()).toBe(false);
-    // a keyboard click on the close button after a drag (no pointerdown) still closes
-    thumb(view).click();
-    down(lightbox().querySelector("img"));
-    lightbox().click();
-    closeButton().click();
-    expect(isOpen()).toBe(false);
-  });
-
-  it("traps the focus inside while open (Tab, Shift+Tab, focus moved outside)", () => {
-    const view = build(withImages(CONFIG));
-    thumb(view).click();
-    const close = closeButton();
-    expect(document.activeElement).toBe(close);
-    // jsdom never moves the focus on a synthetic Tab, so assert what the handler does: it cancels the key and focuses
-    // the close button itself.
-    const focus = vi.spyOn(close, "focus");
-    expect(key("Tab").defaultPrevented).toBe(true);
-    expect(focus).toHaveBeenCalledTimes(1);
-    expect(key("Tab", { shiftKey: true }).defaultPrevented).toBe(true);
-    expect(focus).toHaveBeenCalledTimes(2);
-    // a real focus change to the page behind (focusin) is sent back
-    view.root.querySelector(".dyska-coin").focus();
-    expect(focus).toHaveBeenCalledTimes(3);
-    expect(document.activeElement).toBe(close);
-    // after closing, nothing is trapped any more
-    close.click();
-    focus.mockClear();
-    const coin = view.root.querySelector(".dyska-coin");
-    coin.focus();
-    expect(document.activeElement).toBe(coin);
-    expect(key("Tab").defaultPrevented).toBe(false);
-    expect(focus).not.toHaveBeenCalled();
-  });
-
-  it("on close, focus goes to the block when the thumbnail is no longer in the document", () => {
-    const view = build(withImages(CONFIG));
-    const button = thumb(view);
-    button.click();
-    button.remove();
-    key("Escape");
+    const link = thumb(view);
+    link.click();
+    link.remove();
+    const focus = vi.spyOn(view.root, "focus");
+    modal.open.mock.calls[0][0].onClosed();
     expect(document.activeElement).toBe(view.root);
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
     expect(view.root.getAttribute("tabindex")).toBe("-1");
     // tabindex is there only for that focus
     view.root.blur();
     expect(view.root.hasAttribute("tabindex")).toBe(false);
   });
 
-  it("on close, focus goes to the block heading when the thumbnail is not rendered", () => {
+  it("on close, the focus goes to the block heading when the thumbnail is not rendered", () => {
+    const modal = installModal();
     const view = build({ ...withImages(CONFIG), texts: { blockTitle: "Něco navíc" } });
     thumb(view).click();
     thumb(view).hidden = true;
-    closeButton().click();
     const heading = view.root.querySelector(".dyska-block-title");
+    const focus = vi.spyOn(heading, "focus");
+    modal.open.mock.calls[0][0].onClosed();
     expect(document.activeElement).toBe(heading);
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
     expect(heading.getAttribute("tabindex")).toBe("-1");
     expect(view.root.hasAttribute("tabindex")).toBe(false);
+    heading.blur();
+    expect(heading.hasAttribute("tabindex")).toBe(false);
   });
 
-  it("reuses one lightbox element for every open", () => {
-    const view = build(withImages(CONFIG));
-    for (let i = 0; i < 3; i += 1) {
-      thumb(view).click();
-      key("Escape");
-    }
-    expect(lightboxes()).toHaveLength(1);
-    thumb(view).click();
-    thumb(view).click();
-    expect(lightboxes()).toHaveLength(1);
-  });
-
-  it("locks the scroll on <html> and compensates the scrollbar width with padding-right", () => {
-    Object.defineProperty(root, "clientWidth", { configurable: true, value: window.innerWidth - 15 });
-    root.style.setProperty("padding-right", "10px");
-    const view = build(withImages(CONFIG));
-    thumb(view).click();
-    expect(root.style.getPropertyValue("overflow")).toBe("hidden");
-    expect(root.style.getPropertyValue("padding-right")).toBe("25px");
-    key("Escape");
-    expect(root.style.getPropertyValue("overflow")).toBe("");
-    expect(root.style.getPropertyValue("padding-right")).toBe("10px");
-  });
-
-  it("adds no padding when the page has no scrollbar, and leaves an empty style when there was none", () => {
-    Object.defineProperty(root, "clientWidth", { configurable: true, value: window.innerWidth });
-    const view = build(withImages(CONFIG));
-    thumb(view).click();
-    expect(root.style.getPropertyValue("overflow")).toBe("hidden");
-    expect(root.style.getPropertyValue("padding-right")).toBe("");
-    key("Escape");
-    expect(root.style.length).toBe(0);
-  });
-
-  it("restores the page's own inline value with its priority", () => {
-    root.style.setProperty("overflow", "auto", "important");
-    const view = build(withImages(CONFIG));
-    thumb(view).click();
-    expect([root.style.getPropertyValue("overflow"), root.style.getPropertyPriority("overflow")]).toEqual(["hidden", ""]);
-    key("Escape");
-    expect([root.style.getPropertyValue("overflow"), root.style.getPropertyPriority("overflow")]).toEqual(["auto", "important"]);
-  });
-
-  it("keeps a change the template made while the lightbox was open", () => {
-    Object.defineProperty(root, "clientWidth", { configurable: true, value: window.innerWidth - 15 });
-    const view = build(withImages(CONFIG));
-    thumb(view).click();
-    root.style.setProperty("overflow", "scroll");
-    root.style.setProperty("padding-right", "15px", "important");
-    key("Escape");
-    expect(root.style.getPropertyValue("overflow")).toBe("scroll");
-    expect([root.style.getPropertyValue("padding-right"), root.style.getPropertyPriority("padding-right")]).toEqual(["15px", "important"]);
-  });
-
-  it("destroy removes the block and the lightbox, unlocks the scroll and stops the focus trap", () => {
+  it("on close after destroy, nothing gets the focus or a tabindex", () => {
+    const modal = installModal();
     const view = build(withImages(CONFIG));
     thumb(view).click();
     view.destroy();
     views.splice(views.indexOf(view), 1);
-    expect(lightboxes()).toHaveLength(0);
-    expect(view.root.isConnected).toBe(false);
+    document.body.focus();
+    modal.open.mock.calls[0][0].onClosed();
+    expect(document.activeElement).toBe(document.body);
     expect(view.root.hasAttribute("tabindex")).toBe(false);
-    expect(root.style.getPropertyValue("overflow")).toBe("");
-    const outside = document.createElement("button");
-    document.body.appendChild(outside);
-    outside.focus();
-    expect(document.activeElement).toBe(outside);
   });
 
-  it("closes the lightbox when the block gets hidden", () => {
+  it("the caption is the card title with HTML escaped, because colorbox inserts the title as HTML", () => {
+    const modal = installModal();
+    const raw = { ...withImages(CONFIG), texts: { giftTitle: `<img src=x onerror="alert(1)"> & 'Kartička'` } };
+    const view = build(raw);
+    thumb(view).click();
+    expect(modal.open.mock.calls[0][0].title).toBe("&lt;img src=x onerror=&quot;alert(1)&quot;&gt; &amp; &#39;Kartička&#39;");
+    // the heading itself is text, as before
+    expect(view.root.querySelector("#dyska-gift-title").textContent.startsWith("<img src=x")).toBe(true);
+  });
+
+  it("uses Slovak labels in a Slovak store", () => {
+    const modal = installModal();
+    const view = build(withImages(CONFIG), "sk");
+    expect(thumb(view).getAttribute("aria-label")).toBe("Zväčšiť náhľad kartičky");
+    thumb(view).click();
+    expect(modal.open.mock.calls[0][0].title).toBe("Darčeková kartička");
+  });
+
+  it("the control label cannot be overridden by merchant texts", () => {
+    const raw = { ...withImages(CONFIG), texts: { cardZoom: "<b>x</b>" } };
+    expect(normalizeConfig(raw).texts).toEqual({});
+    const view = build(raw);
+    expect(thumb(view).getAttribute("aria-label")).toBe("Zvětšit náhled kartičky");
+  });
+
+  it("a click with a modifier key is left to the link (new tab or window)", () => {
+    const modal = installModal();
+    const view = build(withImages(CONFIG));
+    for (const modifier of ["ctrlKey", "metaKey", "shiftKey", "altKey"]) {
+      thumb(view).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, [modifier]: true }));
+    }
+    expect(modal.open).not.toHaveBeenCalled();
+    expect(clicks).toEqual([false, false, false, false]);
+  });
+
+  it("a click with another mouse button (middle, right) is left to the link and the browser", () => {
+    const modal = installModal();
+    const view = build(withImages(CONFIG));
+    for (const button of [1, 2]) {
+      thumb(view).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button }));
+    }
+    expect(modal.open).not.toHaveBeenCalled();
+    expect(clicks).toEqual([false, false]);
+  });
+
+  it("without shoptet.modal the thumbnail is a plain link that opens the full image in a new tab", () => {
+    for (const shop of [undefined, {}, { modal: {} }, { modal: { open: "no" } }]) {
+      if (shop === undefined) delete globalThis.shoptet;
+      else globalThis.shoptet = shop;
+      clicks = [];
+      const view = build(withImages(CONFIG));
+      const link = thumb(view);
+      expect(link.getAttribute("href")).toBe(`${CDN}/card.webp`);
+      expect(link.getAttribute("target")).toBe("_blank");
+      expect(link.getAttribute("aria-label")).toBe("Zvětšit náhled kartičky");
+      expect(link.hasAttribute("aria-haspopup")).toBe(false);
+      link.click();
+      // the click is not cancelled: the browser follows the link
+      expect(clicks, JSON.stringify(shop)).toEqual([false]);
+    }
+  });
+
+  it("a modal that fails to open leaves the click to the link", () => {
+    installModal(
+      vi.fn(() => {
+        throw new TypeError("$.colorbox is not a function");
+      }),
+    );
     const view = build(withImages(CONFIG));
     thumb(view).click();
-    view.update({ ...STATE, unavailable: true });
-    expect(isOpen()).toBe(false);
-    expect(root.style.getPropertyValue("overflow")).toBe("");
-    // nothing of the block is rendered, so nothing gets a tabindex
-    expect(view.root.hasAttribute("tabindex")).toBe(false);
+    expect(clicks).toEqual([false]);
   });
 
-  // Like browsers: close() removes `open` at once and fires `close` later, from a queued task.
-  function mockNativeDialog() {
-    const proto = HTMLDialogElement.prototype;
-    const saved = ["showModal", "close"].map((name) => [name, Object.getOwnPropertyDescriptor(proto, name)]);
-    const showModal = vi.fn(function showModal() {
-      this.setAttribute("open", "");
-    });
-    const close = vi.fn(function close() {
-      this.removeAttribute("open");
-      setTimeout(() => this.dispatchEvent(new Event("close")), 0);
-    });
-    Object.defineProperty(proto, "showModal", { configurable: true, value: showModal });
-    Object.defineProperty(proto, "close", { configurable: true, value: close });
-    const restore = () => {
-      for (const [name, descriptor] of saved) {
-        if (descriptor) Object.defineProperty(proto, name, descriptor);
-        else delete proto[name];
-      }
-    };
-    return { showModal, close, restore };
-  }
-  const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
-
-  it("uses the native showModal()/close() when the browser has them", async () => {
-    const native = mockNativeDialog();
-    try {
-      const view = build(withImages(CONFIG));
-      thumb(view).click();
-      expect(native.showModal).toHaveBeenCalledTimes(1);
-      expect(lightbox().hasAttribute("role")).toBe(false);
-      // Esc in a native dialog arrives as `cancel`
-      const cancel = new Event("cancel", { cancelable: true });
-      lightbox().dispatchEvent(cancel);
-      expect(cancel.defaultPrevented).toBe(true);
-      expect(native.close).toHaveBeenCalledTimes(1);
-      expect(isOpen()).toBe(false);
-      expect(document.activeElement).toBe(thumb(view));
-      await nextTask();
-      expect(root.style.getPropertyValue("overflow")).toBe("");
-      // the browser closing the dialog by itself (no `open`, then `close`) still restores the page
-      thumb(view).click();
-      lightbox().removeAttribute("open");
-      lightbox().dispatchEvent(new Event("close"));
-      expect(root.style.getPropertyValue("overflow")).toBe("");
-      expect(document.activeElement).toBe(thumb(view));
-      expect(native.close).toHaveBeenCalledTimes(1);
-    } finally {
-      native.restore();
-    }
+  it("only the validated CDN URL is ever passed to the modal or used as the link", () => {
+    const modal = installModal();
+    const config = normalizeConfig(withImages(CONFIG));
+    config.giftCard = { ...config.giftCard, image: { thumb: `${CDN}/a.png`, full: "javascript:alert(1)" } };
+    expect(thumb(build(config, "cs", true))).toBeNull();
+    config.giftCard = { ...config.giftCard, image: { thumb: `${CDN}/a.png`, full: `${CDN}/a-big.png` } };
+    const view = build(config, "cs", true);
+    thumb(view).click();
+    expect(modal.open.mock.calls[0][0].href).toBe(`${CDN}/a-big.png`);
   });
 
-  it("a late native `close` event does not close a lightbox that was opened again", async () => {
-    const native = mockNativeDialog();
-    try {
-      const view = build(withImages(CONFIG));
-      thumb(view).click();
-      closeButton().click();
-      thumb(view).click();
-      expect(native.showModal).toHaveBeenCalledTimes(2);
-      await nextTask();
-      expect(isOpen()).toBe(true);
-      expect(root.style.getPropertyValue("overflow")).toBe("hidden");
-      expect(document.activeElement).toBe(closeButton());
-      key("Escape");
-      await nextTask();
-      expect(isOpen()).toBe(false);
-      expect(root.style.getPropertyValue("overflow")).toBe("");
-    } finally {
-      native.restore();
-    }
+  it("destroy removes only the block", () => {
+    const modal = installModal();
+    const view = build(withImages(CONFIG));
+    thumb(view).click();
+    view.destroy();
+    views.splice(views.indexOf(view), 1);
+    expect(view.root.isConnected).toBe(false);
+    expect(document.body.children).toHaveLength(0);
+    expect(modal.close).not.toHaveBeenCalled();
   });
 
   it("without a card image there is no thumbnail and the heading stays where it was", () => {
@@ -838,96 +784,14 @@ describe("cut frames: rendering after the image has loaded", () => {
     load(unknown, 0, 0);
     expect(unknown.hasAttribute("data-crop")).toBe(false);
   });
-
-  it("the lightbox clips the frame of the full image and lets it grow by the frame", () => {
-    const view = build(withImages(CONFIG));
-    view.root.querySelector(".dyska-thumb").click();
-    const picture = lightbox().querySelector("img");
-    expect(picture.hasAttribute("data-crop")).toBe(false);
-    expect(picture.hasAttribute("data-pending")).toBe(true);
-    // 800 x 600 in the big cut 1024 x 768: x 112-911, y 84-683; 2 px less on each side
-    load(picture, 1024, 768);
-    expect(picture.hasAttribute("data-crop")).toBe(true);
-    const vars = ["--dyska-fit-w", "--dyska-fit-h", "--dyska-crop-x", "--dyska-crop-y"].map((name) => picture.style.getPropertyValue(name));
-    expect(vars).toEqual([(1024 / 796).toFixed(4), (768 / 596).toFixed(4), `${((114 / 1024) * 100).toFixed(4)}%`, `${((86 / 768) * 100).toFixed(4)}%`]);
-    // the image keeps its own aspect ratio hint and the dialog keeps working: Esc closes, focus returns
-    expect([picture.getAttribute("width"), picture.getAttribute("height")]).toEqual(["800", "600"]);
-    key("Escape");
-    expect(isOpen()).toBe(false);
-    // reopening the same image keeps the crop (the browser may not fire load again for the same src)
-    view.root.querySelector(".dyska-thumb").click();
-    expect(picture.hasAttribute("data-crop")).toBe(true);
-  });
-
-  it("the lightbox drops the crop of the previous image when another one is opened, and needs sizes", () => {
-    const box = createLightbox({ label: "Kartička", closeLabel: "Zavřít" });
-    const first = readImage(image("card", { width: 800, height: 600 }));
-    const second = readImage(image("other"));
-    box.open(first, null);
-    const picture = lightbox().querySelector("img");
-    load(picture, 1024, 768);
-    expect(picture.hasAttribute("data-crop")).toBe(true);
-    box.close();
-    box.open(second, null);
-    expect(picture.hasAttribute("data-crop")).toBe(false);
-    expect(picture.style.length).toBe(0);
-    load(picture, 1024, 768);
-    expect(picture.hasAttribute("data-crop")).toBe(false);
-    box.destroy();
-  });
-
-  it("the lightbox hides a new image with sizes until its load or error, and keeps one without sizes visible", () => {
-    const box = createLightbox({ label: "Kartička", closeLabel: "Zavřít" });
-    const sized = readImage(image("card", { width: 800, height: 600 }));
-    const other = readImage(image("other", { width: 600, height: 600 }));
-    const plain = readImage(image("plain"));
-    box.open(sized, null);
-    const picture = lightbox().querySelector("img");
-    expect(picture.hasAttribute("data-pending")).toBe(true);
-    load(picture, 1024, 768);
-    expect(picture.hasAttribute("data-pending")).toBe(false);
-    expect(picture.hasAttribute("data-crop")).toBe(true);
-    // reopening the same image: already decided, not hidden again
-    box.close();
-    box.open(sized, null);
-    expect(picture.hasAttribute("data-pending")).toBe(false);
-    // another image: hidden until it fails to load, then shown as before (uncropped)
-    box.close();
-    box.open(other, null);
-    expect(picture.hasAttribute("data-pending")).toBe(true);
-    expect(picture.hasAttribute("data-crop")).toBe(false);
-    picture.dispatchEvent(new Event("error"));
-    expect(picture.hasAttribute("data-pending")).toBe(false);
-    expect(picture.hasAttribute("data-crop")).toBe(false);
-    // without sizes there is nothing to decide: never hidden
-    box.close();
-    box.open(plain, null);
-    expect(picture.hasAttribute("data-pending")).toBe(false);
-    box.destroy();
-  });
-
-  it("the lightbox crops at once, without hiding, a file already loaded under the same URL", () => {
-    const box = createLightbox({ label: "Kartička", closeLabel: "Zavřít" });
-    box.open(readImage(image("card", { width: 800, height: 600 })), null);
-    const picture = lightbox().querySelector("img");
-    load(picture, 1024, 768);
-    Object.defineProperty(picture, "complete", { configurable: true, value: true });
-    box.close();
-    // a new image object (e.g. after a re-render) with the same full URL
-    box.open(readImage(image("card", { width: 800, height: 600 })), null);
-    expect(picture.hasAttribute("data-pending")).toBe(false);
-    expect(picture.hasAttribute("data-crop")).toBe(true);
-    box.destroy();
-  });
 });
 
 describe("backward compatibility: no images", () => {
   it("renders no image, icon, dialog or image class", () => {
     const view = build(CONFIG);
     view.update({ ...STATE, tipCode: "DYSKA-TIP-1000", cardCount: 1, texts: [""] });
-    expect(view.root.querySelectorAll("img, svg, dialog, .dyska-thumb, .dyska-gift-head, .dyska-coin--image, .dyska-service--image")).toHaveLength(0);
+    expect(view.root.querySelectorAll("img, svg, a, dialog, .dyska-thumb, .dyska-gift-head, .dyska-coin--image, .dyska-service--image")).toHaveLength(0);
     for (const coin of view.root.querySelectorAll(".dyska-coin")) expect(coin.children).toHaveLength(0);
-    expect(lightboxes()).toHaveLength(0);
   });
 
   // Markup changes made later on purpose, for the stylesheet (see styles.js): the texts are <div>s instead of <p>s
@@ -992,14 +856,16 @@ describe("end to end: images per store currency", () => {
     expect(root.querySelectorAll(".dyska-service img")).toHaveLength(2);
   });
 
-  it("destroy removes an open lightbox too", async () => {
+  it("the card thumbnail opens the full image in the storefront's shoptet.modal", async () => {
     const root = await boot({ currency: "CZK", language: "cs" });
-    root.querySelector(".dyska-thumb").click();
-    expect(lightboxes()).toHaveLength(1);
+    const open = vi.fn();
+    globalThis.shoptet.modal = { open };
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+    root.querySelector(".dyska-thumb").dispatchEvent(click);
+    expect(click.defaultPrevented).toBe(true);
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ href: `${CDN}/card.webp`, photo: true, title: "Dárková kartička" }));
     handle.destroy();
     handle = null;
-    expect(lightboxes()).toHaveLength(0);
     expect(document.querySelector("[data-dyska-root]")).toBeNull();
-    expect(document.documentElement.style.getPropertyValue("overflow")).toBe("");
   });
 });
