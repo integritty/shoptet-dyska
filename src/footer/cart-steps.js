@@ -10,8 +10,9 @@ function priceTable(config) {
 }
 
 // Building blocks for cart changes on top of `ops`: reading lines, removing, adding with a price check and
-// replacing a line. A change that fails half way is rolled back where possible.
-export function createCartSteps({ config, ops }) {
+// replacing a line. A change that fails half way is rolled back where possible. `pricing.matches(charged, minor)`
+// compares a charged price with an announced one (see createPricing).
+export function createCartSteps({ config, ops, pricing }) {
   const prices = priceTable(config);
   let priceIssue = false;
   const linesWhere = (predicate) => (readCartLines() || []).filter(predicate);
@@ -24,16 +25,23 @@ export function createCartSteps({ config, ops }) {
     return true;
   }
 
-  // The data layer carries `priceWithVat` (major units). It is not verified yet whether that is the unit price or the
-  // line total (README, TODO), so only a line with quantity 1 is checked: there both are the same. A line with a higher
-  // quantity, or without a readable price, cannot be checked and is accepted.
+  // Every line of the code is checked. The data layer carries unit prices in major units of the page currency (verified
+  // on a live shop at quantities 1 and 2): `priceWithoutDiscount` before discounts and `priceWithVat` after them. The
+  // price before discounts is compared, so a coupon or a discount rule that also lowers the carriers does not undo the
+  // change; `priceWithVat` is the fallback when the line has no `priceWithoutDiscount` (or one of 0 or less, see
+  // readCartLines), and a line with neither cannot be checked and is accepted. The base currency must match exactly; another currency (Multishop) within one minor
+  // unit of the converted price.
   function priceMatches(code) {
     const unit = prices.get(code);
     if (unit === undefined) return true;
-    return linesOf(code).every((line) => line.quantity !== 1 || line.priceWithVat === null || Math.round(line.priceWithVat * 100) === unit);
+    return linesOf(code).every((line) => {
+      const charged = line.listPrice ?? line.priceWithVat;
+      return charged === null || pricing.matches(charged, unit);
+    });
   }
 
-  // Adds an item and checks the price Shoptet charges; a wrong price removes the item again.
+  // Adds an item and checks the price Shoptet charges; a wrong price removes every line of the code again (a card added
+  // to a card line takes the whole line, all cards, with it).
   async function addChecked(code, amount) {
     if (!(await ops.add(code, amount))) return false;
     if (priceMatches(code)) return true;

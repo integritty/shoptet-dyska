@@ -5,10 +5,8 @@
 import { build } from "esbuild";
 
 const DEV_API_BASE = "https://dev-shoptet-dyska.integritty.dev";
-// TEMPORARY: while the production backend (https://shoptet-dyska.integritty.dev) is not deployed, the production build
-// (the one the Addon Repository runs) targets the development backend, so the add-on can be tested on a test shop.
-// Switch this to "https://shoptet-dyska.integritty.dev" before the production release (and update test/build.test.js).
-const PRODUCTION_API_BASE = DEV_API_BASE;
+// The production build (the one the Addon Repository runs) targets the production backend.
+const PRODUCTION_API_BASE = "https://shoptet-dyska.integritty.dev";
 
 // Reads `--env production` / `--env=production` from the argument list; unknown arguments are ignored.
 // No --env means development; a missing or unknown value is an error.
