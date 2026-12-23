@@ -44,7 +44,7 @@ npm run build -- --env production      # the same against the production backend
 ```
 
 The backend origin is a build-time constant chosen by `build.mjs`: `--env production` gives
-`https://shoptet-dyska.integritty.dev` (**temporarily the development origin** until the production backend is deployed, see `build.mjs`), `--env development` (or no `--env`) gives `https://dev-shoptet-dyska.integritty.dev` (the
+`https://shoptet-dyska.integritty.dev`, `--env development` (or no `--env`) gives `https://dev-shoptet-dyska.integritty.dev` (the
 default in `src/footer/api-base.js`, which `build.mjs` overrides); any other `--env` value fails the build. The Addon Repository runs the build without any environment
 variables, which is why the production origin follows from `--env production` alone. `DYSKA_API_BASE` overrides the origin
 in both cases (https only); `DYSKA_OUT_FILE` redirects the output (the build test uses it, so `dist/` is never overwritten by tests).

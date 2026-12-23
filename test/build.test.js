@@ -5,8 +5,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 const DEV = "https://dev-shoptet-dyska.integritty.dev";
-// TEMPORARY: equals DEV until the production backend is deployed (see build.mjs); then "https://shoptet-dyska.integritty.dev".
-const PRODUCTION = DEV;
+const PRODUCTION = "https://shoptet-dyska.integritty.dev";
 const DIST = join(process.cwd(), "dist", "scripts.footer.min.js");
 const TMP = mkdtempSync(join(tmpdir(), "dyska-build-"));
 let counter = 0;
